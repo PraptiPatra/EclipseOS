@@ -1,0 +1,13 @@
+Metadata-Version: 2.4
+Name: eclipse-ground
+Version: 0.1.0
+Summary: EclipseOS host side: Eclipse Twin physics simulator, mission-control backend and experiment runner
+Requires-Python: >=3.10
+Requires-Dist: numpy>=1.26
+Requires-Dist: scipy>=1.11
+Requires-Dist: fastapi>=0.110
+Requires-Dist: uvicorn[standard]>=0.29
+Requires-Dist: pydantic>=2
+Provides-Extra: test
+Requires-Dist: pytest>=8; extra == "test"
+Requires-Dist: httpx>=0.27; extra == "test"

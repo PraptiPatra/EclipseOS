@@ -4,4 +4,4 @@ All quantities are SI unless the name says otherwise (``_wh``, ``_mb``, ``_min``
 Mission time is simulated time in seconds since mission start; it is never wall-clock time.
 """
 from .config import SpacecraftConfig, MissionConfig  # noqa: F401
-from .spacecraft import Spacecraft  # noqa: F401
+
