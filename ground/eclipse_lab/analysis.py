@@ -106,6 +106,15 @@ def _style(ax, ylabel=""):
         ax.set_ylabel(ylabel, color=INK2, fontsize=8)
 
 
+def _mark_all_zero(ax, peak):
+    """A panel where every run scored 0 gets a plain statement instead of an empty 0-0.05 axis."""
+    if peak <= 1e-9:
+        ax.set_ylim(0, 1)
+        ax.set_yticks([0])
+        ax.text(0.5, 0.5, "0 in every run", transform=ax.transAxes, ha="center", va="center",
+                fontsize=8, color=INK2)
+
+
 def fig_grouped(t, scenarios, metric, path, title, arms=MAIN, ylabel=""):
     import matplotlib
     matplotlib.use("Agg")
@@ -113,11 +122,13 @@ def fig_grouped(t, scenarios, metric, path, title, arms=MAIN, ylabel=""):
     fig, axes = plt.subplots(1, len(scenarios), figsize=(2.3 * len(scenarios), 2.9), dpi=200)
     axes = np.atleast_1d(axes)
     for ax, scen in zip(axes, scenarios):
+        peak = 0.0
         for i, arm in enumerate(arms):
             vals = list(t.get((arm, scen, metric), {}).values())
             if not vals:
                 continue
             m, lo, hi = boot_ci(vals)
+            peak = max(peak, hi)
             ax.bar(i, m, width=0.78, color=COLORS[arm], edgecolor="white", linewidth=1.5, zorder=2)
             ax.errorbar(i, m, yerr=[[m - lo], [hi - m]], color=INK, linewidth=0.9, capsize=2.5, zorder=3)
         ax.set_xticks([])
@@ -125,6 +136,7 @@ def fig_grouped(t, scenarios, metric, path, title, arms=MAIN, ylabel=""):
         ax.set_title(SCENARIO_TITLES[scen], fontsize=8.5, color=INK)
         _style(ax, ylabel if ax is axes[0] else "")
         ax.set_ylim(bottom=0)
+        _mark_all_zero(ax, peak)
     handles = [plt.Rectangle((0, 0), 1, 1, color=COLORS[a]) for a in arms]
     fig.legend(handles, [ARM_TITLES[a] for a in arms], loc="lower center", ncol=len(arms), frameon=False,
                fontsize=8, labelcolor=INK)
@@ -145,12 +157,14 @@ def fig_shield_ablation(t, scenarios, path):
     axes = np.atleast_1d(axes)
     for ax, scen in zip(axes, scenarios):
         x = 0
+        peak = 0.0
         for arm in arms:
             for off in (False, True):
                 key = arm + ("_noshield" if off else "")
                 vals = list(t.get((key, scen, "below_emergency_min"), {}).values())
                 if vals:
                     m, lo, hi = boot_ci(vals)
+                    peak = max(peak, hi)
                     ax.bar(x, m, width=0.8, color=COLORS[arm] if not off else "white", edgecolor=COLORS[arm],
                            hatch="////" if off else None, linewidth=1.2, zorder=2)
                     ax.errorbar(x, m, yerr=[[m - lo], [hi - m]], color=INK, linewidth=0.9, capsize=2.5, zorder=3)
@@ -160,6 +174,7 @@ def fig_shield_ablation(t, scenarios, path):
         ax.set_title(SCENARIO_TITLES[scen], fontsize=8.5, color=INK)
         _style(ax, "minutes" if ax is axes[0] else "")
         ax.set_ylim(bottom=0)
+        _mark_all_zero(ax, peak)
     h = [plt.Rectangle((0, 0), 1, 1, color=COLORS[a]) for a in arms]
     h += [plt.Rectangle((0, 0), 1, 1, facecolor="white", edgecolor=INK2, hatch="////")]
     fig.legend(h, [ARM_TITLES[a] for a in arms] + ["hatched = Shield OFF"], loc="lower center", ncol=4,
@@ -202,19 +217,21 @@ def fig_margin_trace(hist_path: Path, path: Path, title: str):
     _style(a1, "battery charge (%)")
     a2.plot(t, m60, color="#f47230", linewidth=2, label="60 min ahead")
     a2.plot(t, m15, color="#00b894", linewidth=2, label="15 min ahead")
-    a2.text(t[-1], m60[-1], " 60 min", fontsize=7, color=INK2, va="center")
-    a2.text(t[-1], m15[-1], " 15 min", fontsize=7, color=INK2, va="center")
     _style(a2, "learned margin (%)")
     a2.set_xlabel("mission time (min); grey bands = eclipse", fontsize=8, color=INK2)
     a2.legend(frameon=False, fontsize=7.5, loc="upper right", labelcolor=INK)
+    n_ev = 0
     for ev in d.get("events", []):
         if ev.get("code") == "fault_detected" and ev.get("source") == "core" and "detected" in ev.get("text", ""):
             for ax in (a1, a2):
                 ax.axvline(ev["t"] / 60, color=INK, linewidth=0.6, alpha=0.5)
-            a1.text(ev["t"] / 60, a1.get_ylim()[1], " " + ev["text"].split("detected: ")[-1].split(" ->")[0],
-                    fontsize=6.5, color=INK2, rotation=90, va="top")
+            # fault names sit above the plot, staggered in two rows so neighbours never collide
+            a1.text(ev["t"] / 60, 1.03 + 0.11 * (n_ev % 2),
+                    " " + ev["text"].split("detected: ")[-1].split(" ->")[0] + " detected",
+                    transform=a1.get_xaxis_transform(), fontsize=6.5, color=INK2, va="bottom", ha="left")
+            n_ev += 1
     fig.suptitle(title, fontsize=10, color=INK, x=0.01, ha="left")
-    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    fig.tight_layout(rect=(0, 0, 1, 0.93))
     fig.savefig(path)
     plt.close(fig)
 
@@ -349,11 +366,27 @@ def report(exp_dir: Path, out: Path, fig_rel: str):
 
     L.append("## 5. The headline guarantee\n")
     tot = sum(r["link_timeouts"] for r in rows)
-    shield_rows = [r for r in rows if not r["arm"].endswith("_noshield")]
-    worst = max(r["shield_max_ms"] for r in shield_rows)
     L.append(f"Across all {n_missions} missions ({n_missions * 574:,} control steps), **{tot} steps** went "
-             f"without a command. With Shield ON, the slowest decision took {worst:.1f} ms against a 150 ms "
-             "deadline (Linux; the real-time figure is measured on QNX).\n")
+             "without a command: every step got one, including while the planner was crashed, hung or starved.\n")
+    shield_rows = [r for r in rows if not r["arm"].endswith("_noshield")]
+    late = defaultdict(list)
+    for r in shield_rows:
+        if r["shield_max_ms"] >= 150.0:
+            late[(r["arm"], r["scenario"])].append(r["shield_max_ms"])
+    n_late = sum(len(v) for v in late.values())
+    L.append(f"**Timing on Linux (indicative).** Shield decides 10 ms before its 150 ms deadline. In "
+             f"{len(shield_rows) - n_late} of {len(shield_rows)} Shield-ON missions every decision met the "
+             f"deadline. The {n_late} missions with at least one late decision:\n")
+    L.append("| Arm | Scenario | Missions with a late decision | Worst decision (ms) |")
+    L.append("|---|---|---|---|")
+    for (arm, scen), v in sorted(late.items(), key=lambda kv: -len(kv[1])):
+        L.append(f"| {arm} | {SCENARIO_TITLES[scen]} | {len(v)} of {len(seeds)} | {max(v):.1f} |")
+    L.append("")
+    L.append("Almost all of them occur during the injected CPU overload (4 busy SCHED_FIFO threads on a "
+             "4-CPU machine). Linux then applies real-time throttling (`sched_rt_runtime_us`), which pauses "
+             "*all* real-time threads, Shield included, for up to 50 ms per second; without starvation "
+             "protection this happens in most runs. QNX has no such global throttle: the same deadline is "
+             "measured on QNX 8.0 in Stage 4, and that measurement, not this one, backs the real-time claim.\n")
 
     if hist.exists():
         L.append("## 6. How the adaptive margin behaves\n")
