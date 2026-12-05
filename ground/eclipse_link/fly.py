@@ -31,6 +31,7 @@ def main(argv=None) -> int:
     ap.add_argument("--controller", default="predictive", help=f"one of {list(CONTROLLERS)} or 'all'")
     ap.add_argument("--seeds", default="1", help="e.g. 1 or 1-20")
     ap.add_argument("--no-shield", action="store_true", help="ablation: commands are not checked")
+    ap.add_argument("--margin", default="fixed", choices=["fixed", "adaptive"])
     ap.add_argument("--orbits", type=float, default=6.0)
     ap.add_argument("--pace-ms", type=float, default=0.0, help="wall-clock time per control step")
     ap.add_argument("--out", help="write full results (JSON) to this file")
@@ -49,7 +50,8 @@ def main(argv=None) -> int:
         for scen in scenarios:
             for ctl in controllers:
                 for seed in seeds:
-                    r = run_mission(link, scen, seed, FlightConfig(controller=ctl, shield_enabled=not args.no_shield),
+                    r = run_mission(link, scen, seed, FlightConfig(controller=ctl, shield_enabled=not args.no_shield,
+                                                                     margin_mode=args.margin),
                                     mission=MissionConfig(duration_orbits=args.orbits, seed=seed),
                                     pace_ms=args.pace_ms, keep_plans=bool(args.out))
                     s = r.summary()

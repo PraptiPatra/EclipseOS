@@ -95,7 +95,7 @@ static void test_brief_radio_example() {
   // Simulate the predictive controller over the pass: count how many minutes it transmits.
   PowerThermalModel model(&ctx, HealthBelief{});
   ModelState s{3606, 14.0, 20, 3000, 0, false};
-  int radio_minutes = 0;
+  int radio_minutes = 0, save_minutes = 0;
   double min_soc = 100;
   for (int k = 0; k < 36; ++k) {
     in.meas = meas(s.t, s.energy_wh / 40 * 100, 0);
@@ -103,14 +103,17 @@ static void test_brief_radio_example() {
     in.meas.processed_mb = s.processed_mb;
     PlanOutput p = c2.plan(in);
     if (p.action == Action::Downlink) ++radio_minutes;
+    if (p.action == Action::Safe) ++save_minutes;
     model.step(s, p.action, 60, 0.0, 0, ctx.in_contact(s.t));
     min_soc = std::min(min_soc, s.energy_wh / 40 * 100);
   }
-  std::printf("   predictive transmitted %d of 10 minutes (%.0f raw-equivalent MB); lowest SOC %.1f %%\n",
-              radio_minutes, 3000 - (s.raw_mb + s.processed_mb / 0.4), min_soc);
-  CHECK(radio_minutes < 10);       // never the full pass ...
-  CHECK(radio_minutes > 0);        // ... but uses the energy it can afford (shorter pass)
-  CHECK(min_soc >= 24.9);          // and respects the planning reserve
+  std::printf("   predictive transmitted %d of 10 minutes (%.0f raw-equivalent MB), %d min power-save; lowest SOC %.1f %%\n",
+              radio_minutes, 3000 - (s.raw_mb + s.processed_mb / 0.4), save_minutes, min_soc);
+  CHECK(radio_minutes > 0);        // uses the energy it can afford ...
+  CHECK(min_soc >= 24.9);          // ... and respects the planning reserve
+  // Transmitting more than the reactive budget allows is only possible by paying for it
+  // with power-save during the eclipse.
+  CHECK(radio_minutes <= 2 || save_minutes > 0);
 
   // Full-pass reactive behaviour for comparison
   ModelState s2{3606, 14.0, 20, 3000, 0, false};
@@ -176,7 +179,9 @@ static void test_degraded_solar_belief() {
   ContextMsg cm = base_ctx();
   cm.tasks[cm.n_tasks++] = {1, 1, 2400, 3600, 300, 8, 150, 80};
   Context ctx(cm);
-  MeasMsg m = meas(2400, 33, 9);
+  // (with power-save available the planner can afford more; at 29 % SOC a degraded array
+  //  makes the difference between imaging and holding back)
+  MeasMsg m = meas(2400, 29, 9);
   PredictivePlanner healthy, degraded;
   PlannerInput in = input(ctx, m);
   PlanOutput a = healthy.plan(in);

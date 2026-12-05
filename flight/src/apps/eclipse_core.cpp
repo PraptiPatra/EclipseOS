@@ -88,6 +88,7 @@ struct Core {
   Context ctx;
   uint32_t ctx_version = 0, mission_id = 0;
   HealthEstimator fdir;
+  MarginCalibrator calib;
   StaticPlanner c0;
   ReactivePlanner c1;
   PredictivePlanner c2;
@@ -141,6 +142,7 @@ struct Core {
       if (rep.mission_id != mission_id) {  // new mission
         mission_id = rep.mission_id;
         fdir.reset();
+        calib.reset();
         c0.reset();
         c2.reset();
         last_note.clear();
@@ -164,6 +166,10 @@ struct Core {
       for (const std::string& s : fdir.update(rep.meas, ctx, static_cast<Action>(rep.last_action), rep.last_task_id))
         send_event(step, EventCode::FaultDetected, 0, "core FDIR " + s + " -> replanning with revised model");
 
+      // Model-error calibration always runs (also in fixed mode, for telemetry/comparison).
+      calib.update(rep.meas, fdir.believed_temp_c(), static_cast<Action>(rep.last_action), rep.last_task_id, ctx,
+                   fdir.belief());
+
       if (g_hang) {  // simulated software defect: an infinite loop at Core's priority
         rt::log(kWho, "hanging (infinite loop)");
         volatile uint64_t spin = 0;
@@ -176,6 +182,7 @@ struct Core {
       in.cfg = rep.cfg;
       in.health = fdir.belief();
       in.believed_temp_c = fdir.believed_temp_c();
+      in.calib = &calib;
       Planner* planner = &c2;
       switch (static_cast<Controller>(rep.cfg.controller)) {
         case Controller::Static: planner = &c0; break;
@@ -238,6 +245,25 @@ int main(int argc, char** argv) {
   mark_progress();
   std::thread hb(heartbeat_thread);
   std::thread ft(fault_thread, ch.get());
+  // Starvation protection: guaranteed CPU budget for the planning thread (sporadic server).
+  // ECLIPSE_CORE_SPORADIC = "budget_ms/period_ms" (default 20/100) or "off" (ablation).
+  {
+    const char* env = std::getenv("ECLIPSE_CORE_SPORADIC");
+    std::string spec = env ? env : "20/100";
+    if (spec != "off") {
+      rt::SporadicParams sp;
+      sp.high = rt::kPrioCoreSporadic;
+      sp.low = prio;
+      double b = 20, per = 100;
+      if (std::sscanf(spec.c_str(), "%lf/%lf", &b, &per) == 2 && b > 0 && per > b) {
+        sp.budget_ns = static_cast<int64_t>(b * 1e6);
+        sp.period_ns = static_cast<int64_t>(per * 1e6);
+      }
+      rt::set_self_sporadic(sp, kWho);
+    } else {
+      rt::log(kWho, "starvation protection OFF (ablation)");
+    }
+  }
   core.run();
   g_stop = true;
   hb.join();

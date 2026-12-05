@@ -17,7 +17,8 @@ add_library(eclipse_common STATIC
   src/model.cpp
   src/fdir.cpp
   src/shield.cpp
-  src/planner.cpp)
+  src/planner.cpp
+  src/calibrator.cpp)
 target_include_directories(eclipse_common PUBLIC include)
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "QNX")
   find_package(Threads REQUIRED)

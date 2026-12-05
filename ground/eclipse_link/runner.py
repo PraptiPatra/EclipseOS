@@ -108,12 +108,13 @@ class MissionResult:
     link_timeouts: int = 0
     core_restarts: int = 0
     wall_s: float = 0.0
+    margin_mode: str = "fixed"
 
     def summary(self) -> dict:
         rt = self.runtime[-1] if self.runtime else {}
         return {
             "scenario": self.scenario, "seed": self.seed, "controller": self.controller,
-            "shield": self.shield_enabled, "on_qnx": self.flight.get("on_qnx"),
+            "shield": self.shield_enabled, "margin": self.margin_mode, "on_qnx": self.flight.get("on_qnx"),
             "utility_captured": round(self.tasks["captured_utility"], 2),
             "utility_delivered": round(self.tasks["delivered_utility"], 2),
             "tasks_done": f'{self.tasks["done"]}/{self.tasks["total"]}',
@@ -168,7 +169,7 @@ def run_mission(link: FlightLink, scenario: str, seed: int, flight_cfg: P.Flight
     schedule.sort()
 
     res = MissionResult(scenario, seed, flight_cfg.controller, flight_cfg.shield_enabled, dict(link.hello),
-                        {}, {})
+                        {}, {}, margin_mode=flight_cfg.margin_mode)
     overload_on = False
     restarts0 = link.core_restarts
     step = 0
@@ -237,6 +238,8 @@ def run_mission(link: FlightLink, scenario: str, seed: int, flight_cfg: P.Flight
                     "heartbeat_age_ms": cmd["heartbeat_age_ms"],
                     "plan_ms": cmd["plan"]["compute_ms"], "plan_depth": cmd["plan"]["depth"],
                     "plan_truncated": cmd["plan"]["truncated"],
+                    "margin_lead": [round(x, 3) for x in cmd["plan"]["margin_lead"]],
+                    "bias_lead": [round(x, 3) for x in cmd["plan"]["bias_lead"]],
                 })
                 if keep_plans and cmd["proposed_action"] is not None:
                     row["pred_soc"] = [round(x, 2) for x in cmd["plan"]["pred_soc"]]
@@ -283,7 +286,7 @@ class FlightStack:
     """
 
     def __init__(self, build_dir: str | os.PathLike, port: int | None = None, instance: str | None = None,
-                 log_path: str | os.PathLike | None = None):
+                 log_path: str | os.PathLike | None = None, env: dict | None = None):
         self.build_dir = Path(build_dir).resolve()
         launcher = self.build_dir / "eclipse_launcher"
         if not launcher.exists():
@@ -291,7 +294,7 @@ class FlightStack:
         self.port = port or _free_port()
         self.instance = instance or f"py{os.getpid()}_{self.port}"
         self.ipc_dir = tempfile.mkdtemp(prefix="eclipseos_")
-        env = dict(os.environ, ECLIPSE_INSTANCE=self.instance, ECLIPSE_IPC_DIR=self.ipc_dir)
+        env = dict(os.environ, **(env or {}), ECLIPSE_INSTANCE=self.instance, ECLIPSE_IPC_DIR=self.ipc_dir)
         self.log = open(log_path, "w") if log_path else subprocess.DEVNULL
         self.proc = subprocess.Popen([str(launcher), "--port", str(self.port)], env=env,
                                      stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)

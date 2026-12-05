@@ -39,6 +39,8 @@ struct ShieldState {
   int good_steps = 0;           // consecutive steps meeting the exit condition of SAFE/RECOVERY
   int steps_since_probe = 0;
   bool planner_alive = true;
+  Action last_action = Action::Idle;  // last command issued (held when Shield is disabled)
+  int32_t last_task = 0;
 };
 
 struct Proposal {

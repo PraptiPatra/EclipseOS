@@ -33,7 +33,7 @@ def test_pack_context_and_meas():
 
 def test_cmd_roundtrip():
     plan = P.PLAN.pack(2.5, 10.0, 99, 60, 0, 3, *([50.0, 49.0, 48.0] + [0.0] * 61), *([20.0] * 64),
-                       *([1, 1, 3] + [0] * 61), *([7, 7, 0] + [0] * 61))
+                       *([1, 1, 3] + [0] * 61), *([7, 7, 0] + [0] * 61), *([0.5] * 4), *([-0.2] * 4))
     head = P.CMD_HEAD.pack(12, 1, 2, 1, 1, 7, (1 << 1) | (1 << 8), 1 << 3, 3, 2, 0, 0, 0.6, 1.0, 1.2, 1.5, 30.0, 200.0)
     c = P.unpack_cmd(head + plan)
     assert c["step"] == 12 and c["source"] == "shield_override" and c["mode"] == "DEGRADED"

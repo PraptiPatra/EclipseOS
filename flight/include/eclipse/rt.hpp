@@ -16,13 +16,31 @@ constexpr int kPrioShield = 50;     // safety supervisor: must always run on tim
 constexpr int kPrioGateway = 40;    // I/O with the simulator
 constexpr int kPrioLoad = 30;       // fault-injected competing CPU load
 constexpr int kPrioCore = 20;       // mission planner: heavy but less critical
-constexpr int kPrioCoreHb = 21;     // planner heartbeat thread
+constexpr int kPrioCoreHb = 34;     // planner heartbeat thread: tiny, must not be starved itself
+                                    // (it only reports progress made by the planning thread)
+constexpr int kPrioCoreSporadic = 35;  // Core's guaranteed-budget priority (above load, below I/O)
 constexpr int kPrioLauncher = 45;   // process supervisor
 
 // Set the calling thread to SCHED_FIFO at `prio`. Returns false (with a warning on
 // stderr) when not permitted, e.g. on Linux without CAP_SYS_NICE.
 bool set_self_priority(int prio, const char* who);
 int self_priority();
+
+// Sporadic server (POSIX SCHED_SPORADIC): the calling thread runs at `high` priority for
+// up to `budget` of CPU time in every `period`, then drops to `low` until its budget is
+// replenished. Used for Eclipse Core: it is guaranteed budget/period of the CPU even when
+// a runaway task at a priority between `low` and `high` would otherwise starve it, yet it
+// can never take more than that share from the tasks below `high`.
+//   QNX: native SCHED_SPORADIC (kernel-enforced).
+//   Linux (development only): emulated by a small supervisor thread at high+1 that watches
+//   the thread's CPU clock and switches its SCHED_FIFO priority.
+struct SporadicParams {
+  int high = 35;
+  int low = 20;
+  int64_t budget_ns = 20'000'000;   // 20 ms ...
+  int64_t period_ns = 100'000'000;  // ... every 100 ms = 20 % of a CPU guaranteed
+};
+bool set_self_sporadic(const SporadicParams& p, const char* who);
 
 // CLOCK_MONOTONIC: never jumps when the wall clock is adjusted.
 int64_t mono_ns();

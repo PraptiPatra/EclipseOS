@@ -135,7 +135,8 @@ struct MeasMsg {
 struct ConfigMsg {
   uint8_t controller;      // Controller
   uint8_t shield_enabled;  // 0 = ablation: commands are not checked
-  uint8_t pad[2];
+  uint8_t margin_mode;     // 0 = fixed solar margin, 1 = adaptive (hindcast-calibrated)
+  uint8_t pad;
   uint32_t beam_width;
   uint32_t horizon_steps;
   uint32_t pad2;
@@ -170,6 +171,8 @@ struct PlanSummary {
   float pred_temp[kMaxHorizon];
   uint8_t plan_action[kMaxHorizon];
   int16_t plan_task[kMaxHorizon];
+  float margin_lead[4];  // adaptive SOC margin (%) at 5/15/30/60 min ahead (0 when fixed)
+  float bias_lead[4];    // mean hindcast error (%) at those leads: + model pessimistic, - optimistic
 };
 
 struct CmdMsg {

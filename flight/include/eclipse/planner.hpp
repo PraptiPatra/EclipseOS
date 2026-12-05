@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "eclipse/calibrator.hpp"
 #include "eclipse/model.hpp"
 #include "eclipse/protocol.hpp"
 
@@ -27,6 +28,7 @@ struct PlannerInput {
   ConfigMsg cfg = default_config();
   HealthBelief health{};
   double believed_temp_c = 20;
+  const MarginCalibrator* calib = nullptr;  // used when cfg.margin_mode == 1
 };
 
 struct PlanNote {
@@ -81,5 +83,6 @@ class PredictivePlanner final : public Planner {
 
 // Value of one raw-equivalent megabyte delivered to the ground (planner's estimate).
 constexpr double kValuePerRawMb = 0.4;
+constexpr double kPowerSaveCost = 0.3;  // planner cost per minute spent in power-save (SAFE loads)
 
 }  // namespace eclipse

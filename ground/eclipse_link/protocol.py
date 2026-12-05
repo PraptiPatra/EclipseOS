@@ -37,6 +37,7 @@ class FlightFault:
 
 CONTROLLERS = {"static": 0, "reactive": 1, "predictive": 2}
 CONTROLLER_NAMES = {v: k for k, v in CONTROLLERS.items()}
+MARGIN_MODES = {"fixed": 0, "adaptive": 1}
 SOURCES = {0: "core_approved", 1: "shield_fallback", 2: "shield_override", 3: "shield_safe_mode", 4: "unchecked"}
 MODES = {0: "NOMINAL", 1: "DEGRADED", 2: "SAFE", 3: "RECOVERY"}
 EVENT_CODES = {0: "info", 1: "task_scheduled", 2: "task_deferred", 3: "replanned", 4: "fault_detected",
@@ -56,9 +57,9 @@ TASK = struct.Struct("<ii6d")
 WINDOW = struct.Struct("<2d")
 CONTEXT_HEAD = struct.Struct("<I4H29d")
 MEAS = struct.Struct("<I4B10dii2Q")
-CONFIG = struct.Struct("<BB2xIII11d")
+CONFIG = struct.Struct("<BBBxIII11d")
 FAULT = struct.Struct("<II2d")
-PLAN = struct.Struct(f"<ddIHBB{MAX_HORIZON}f{MAX_HORIZON}f{MAX_HORIZON}B{MAX_HORIZON}h")
+PLAN = struct.Struct(f"<ddIHBB{MAX_HORIZON}f{MAX_HORIZON}f{MAX_HORIZON}B{MAX_HORIZON}h4f4f")
 CMD_HEAD = struct.Struct("<I4BiIIBBHi6d")
 LATENCY = struct.Struct("<II5d")
 RUNTIME_HEAD = struct.Struct("<4B4I4id")
@@ -86,6 +87,7 @@ class FlightConfig:
     """Controller selection and tuning (ConfigMsg). Defaults match default_config() in C++."""
     controller: str = "predictive"
     shield_enabled: bool = True
+    margin_mode: str = "fixed"        # "fixed" (15 % solar margin) or "adaptive" (hindcast-calibrated)
     beam_width: int = 16
     horizon_steps: int = 60
     solar_margin: float = 0.15
@@ -101,7 +103,8 @@ class FlightConfig:
     lambda_switch: float = 0.5
 
     def pack(self) -> bytes:
-        return CONFIG.pack(CONTROLLERS[self.controller], int(self.shield_enabled), self.beam_width,
+        return CONFIG.pack(CONTROLLERS[self.controller], int(self.shield_enabled),
+                           MARGIN_MODES[self.margin_mode], self.beam_width,
                            self.horizon_steps, 0, self.solar_margin, self.temp_margin_c, self.reserve_pct,
                            self.emergency_pct, self.plan_budget_ms, self.shield_deadline_ms,
                            self.heartbeat_period_ms, self.heartbeat_timeout_ms, self.lambda_energy,
@@ -165,7 +168,8 @@ def unpack_plan(b: bytes) -> dict:
     o = 6
     soc, temp = v[o:o + H], v[o + H:o + 2 * H]
     act, task = v[o + 2 * H:o + 3 * H], v[o + 3 * H:o + 4 * H]
-    return {"compute_ms": compute_ms, "score": score, "expansions": expansions, "depth": depth,
+    margin, bias = v[o + 4 * H:o + 4 * H + 4], v[o + 4 * H + 4:o + 4 * H + 8]
+    return {"margin_lead": list(margin), "bias_lead": list(bias),"compute_ms": compute_ms, "score": score, "expansions": expansions, "depth": depth,
             "truncated": bool(truncated), "pred_soc": list(soc[:n]), "pred_temp": list(temp[:n]),
             "plan_action": list(act[:n]), "plan_task": list(task[:n])}
 

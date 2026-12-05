@@ -33,6 +33,7 @@ namespace {
 
 constexpr const char* kWho = "shield";
 constexpr int64_t kMs = 1'000'000;
+constexpr double kDecisionGuardMs = 10.0;
 
 struct Shield {
   std::unique_ptr<ipc::Channel> ch;
@@ -181,7 +182,8 @@ void Shield::decide_now(bool timed_out) {
     event(EventCode::ShieldReject, proposal.task_id, "rejected %s (reasons 0x%x) -> %s",
           action_name(static_cast<Action>(proposal.action)), v.reasons, action_name(v.action));
   else if (v.source == CommandSource::ShieldFallback && timed_out && state.planner_alive)
-    event(EventCode::Fallback, 0, "no proposal within %.0f ms -> %s", cfg.shield_deadline_ms, action_name(v.action));
+    event(EventCode::Fallback, 0, "no proposal within %.0f ms -> %s", cfg.shield_deadline_ms - kDecisionGuardMs,
+          action_name(v.action));
 
   last_action = v.action;
   last_task = v.task_id;
@@ -253,7 +255,9 @@ void Shield::run() {
         if (pending) decide_now(true);  // never leave a step undecided
         step = static_cast<uint32_t>(r.value);
         t_ready = t;
-        deadline = t + static_cast<int64_t>(cfg.shield_deadline_ms * kMs);
+        // Decide a guard interval before the hard deadline, so that even a fallback command
+        // (decided when the timer fires) is out before the deadline itself.
+        deadline = t + static_cast<int64_t>(std::max(1.0, cfg.shield_deadline_ms - kDecisionGuardMs) * kMs);
         if (fetch_snapshot()) {
           for (const std::string& s : fdir.update(meas, ctx, last_action, last_task))
             event(EventCode::FaultDetected, 0, "%s", s.c_str());
