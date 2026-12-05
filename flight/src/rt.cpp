@@ -1,4 +1,7 @@
 #include "eclipse/rt.hpp"
+#include "eclipse/ipc.hpp"
+
+#include <cstdlib>
 
 #include <errno.h>
 #include <pthread.h>
@@ -10,6 +13,13 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+
+namespace eclipse::ipc {
+std::string service_name(const char* base) {
+  const char* inst = std::getenv("ECLIPSE_INSTANCE");
+  return (inst && *inst) ? std::string(base) + "_" + inst : std::string(base);
+}
+}  // namespace eclipse::ipc
 
 namespace eclipse::rt {
 

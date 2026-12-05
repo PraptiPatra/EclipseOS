@@ -130,7 +130,7 @@ StepResult PowerThermalModel::step(ModelState& s, Action a, double dt, double ma
     double mb = std::min(s.raw_mb, c.processing_mb_per_min * dt / 60.0);
     s.raw_mb -= mb;
     s.processed_mb += mb * c.compression_ratio;
-  } else if (a == Action::Downlink && contact && !(h_.flags & kHfRadio)) {
+  } else if (a == Action::Downlink && contact && h_.usable(kHfRadio)) {  // optimistic during a re-test
     double mb = c.downlink_mb_per_min * dt / 60.0;
     double from_p = std::min(mb, s.processed_mb);
     s.processed_mb -= from_p;

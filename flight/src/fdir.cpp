@@ -53,22 +53,29 @@ std::vector<std::string> HealthEstimator::update(const MeasMsg& m, const Context
   }
 
   // ---- battery capacity: energy that flowed vs. change in reported SOC
+  // A measurement describes the interval that just ended (power readings are taken at its
+  // end, under the command executed during it), so the load comes from `m`; solar output
+  // can change inside the interval (eclipse entry / exit), so it is averaged.
   {
-    double net = prev_.solar_w - prev_.load_w;
+    double solar = 0.5 * (prev_.solar_w + m.solar_w);
+    double net = solar - m.load_w;
     double flow = net >= 0 ? std::min(net, c.max_charge_w) * c.eta_charge : net / c.eta_discharge;
-    bool saturated = prev_.soc_pct > 97.0 && net > 0;  // full battery: surplus is shunted
-    if (saturated || m.brownout) {
+    bool saturated = std::max(prev_.soc_pct, m.soc_pct) > 97.0 && net > 0;  // full: surplus is shunted
+    if (saturated || m.brownout || prev_.brownout) {
       flow_wh_ = 0;
       soc_start_ = m.soc_pct;
     } else {
       flow_wh_ += flow * dt / 3600.0;
       double dsoc = m.soc_pct - soc_start_;
-      if (std::fabs(dsoc) > 6.0 && std::fabs(flow_wh_) > 1.0) {
+      // An 8 % window keeps the SOC sensor noise (about 0.3 %) small against the signal.
+      if (std::fabs(dsoc) > 8.0 && std::fabs(flow_wh_) > 1.0) {
         double f = flow_wh_ / (dsoc / 100.0 * c.battery_capacity_wh);
         if (f > 0.2 && f < 1.3) {
-          // smooth, and only lower the estimate on consistent evidence
-          belief_.battery_factor = std::clamp(0.5 * belief_.battery_factor + 0.5 * f, 0.2, 1.0);
-          set_flag(kHfBatteryFade, belief_.battery_factor < 0.85, "battery capacity fade", ev);
+          // smooth, and change the flag only on consistent evidence (hysteresis)
+          battery_ema_ = std::clamp(0.5 * battery_ema_ + 0.5 * f, 0.2, 1.0);
+          if (battery_ema_ < 0.8) set_flag(kHfBatteryFade, true, "battery capacity fade", ev);
+          else if (battery_ema_ > 0.9) set_flag(kHfBatteryFade, false, "battery capacity fade", ev);
+          belief_.battery_factor = (belief_.flags & kHfBatteryFade) ? battery_ema_ : 1.0;
         }
         flow_wh_ = 0;
         soc_start_ = m.soc_pct;
@@ -123,6 +130,28 @@ std::vector<std::string> HealthEstimator::update(const MeasMsg& m, const Context
       if (camera_bad_ >= 2) set_flag(kHfCamera, true, "camera: imaging produced no data", ev);
       if (moved) set_flag(kHfCamera, false, "camera: imaging produced no data", ev);
     }
+  }
+
+  // ---- periodic re-tests of hardware believed failed (only when a test is possible)
+  belief_.probe = 0;
+  // Radio: one re-test per ground pass (passes are short and ~95 min apart), plus one
+  // every kProbeInterval contact steps.
+  if (!ctx.in_contact(m.t)) pass_tested_ = false;
+  if (belief_.flags & kHfRadio) {
+    if (executed == Action::Downlink) {
+      radio_probe_ = 0;
+      pass_tested_ = true;
+    } else if (ctx.in_contact(m.t) && (++radio_probe_ >= kProbeInterval || !pass_tested_)) {
+      belief_.probe |= kHfRadio;
+    }
+  } else {
+    radio_probe_ = 0;
+  }
+  if (belief_.flags & kHfCamera) {
+    if (executed == Action::Science) camera_probe_ = 0;
+    else if (m.sun_sensor > 0.5 && ++camera_probe_ >= kProbeInterval) belief_.probe |= kHfCamera;
+  } else {
+    camera_probe_ = 0;
   }
 
   // ---- heater stuck on

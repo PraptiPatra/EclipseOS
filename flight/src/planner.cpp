@@ -94,12 +94,12 @@ PlanOutput ReactivePlanner::plan(const PlannerInput& in) {
   if (m.soc_pct < in.cfg.emergency_pct) {
     out.action = Action::Safe;
   } else if (m.soc_pct >= in.cfg.reserve_pct) {
-    if (ctx.in_contact(m.t) && m.storage_used_mb > 1.0 && !(in.health.flags & kHfRadio)) {
+    if (ctx.in_contact(m.t) && m.storage_used_mb > 1.0 && in.health.usable(kHfRadio)) {
       out.action = Action::Downlink;
     } else {
       double best_u = -1;
       int32_t best = 0;
-      if (m.sun_sensor > 0.5 && !(in.health.flags & kHfCamera)) {
+      if (m.sun_sensor > 0.5 && in.health.usable(kHfCamera)) {
         for (int i = 0; i < c.n_tasks; ++i) {
           const TaskSpec& ts = c.tasks[i];
           double remaining = ts.duration_s - progress_of(m, ts.id);
@@ -161,8 +161,8 @@ PlanOutput PredictivePlanner::plan(const PlannerInput& in) {
   const double cap = model.capacity_wh();
   const int H = std::clamp<int>(static_cast<int>(cfg.horizon_steps), 1, kMaxHorizon);
   const int W = std::max<int>(1, static_cast<int>(cfg.beam_width));
-  const bool radio_ok = !(in.health.flags & kHfRadio);
-  const bool camera_ok = !(in.health.flags & kHfCamera);
+  const bool radio_ok = in.health.usable(kHfRadio);
+  const bool camera_ok = in.health.usable(kHfCamera);
   const double margin = cfg.solar_margin;
   const double tmax = c.temp_max_c - cfg.temp_margin_c;
 

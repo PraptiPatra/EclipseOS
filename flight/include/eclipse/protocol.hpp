@@ -188,6 +188,8 @@ struct CmdMsg {
   double solar_factor_est, battery_factor_est;
   double shield_latency_ms;  // snapshot ready -> command issued
   double e2e_ms;             // gateway received measurement -> command sent
+  double heartbeat_age_ms;   // time since Core's last heartbeat, at decision time
+  double heartbeat_interval_ms;  // last measured interval between heartbeats
   PlanSummary plan;
 };
 

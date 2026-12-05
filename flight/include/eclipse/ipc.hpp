@@ -58,4 +58,8 @@ class Connection {
 // True when built with real QNX message passing.
 bool native_qnx();
 
+// Service name for this EclipseOS instance: "<base>" or "<base>_<ECLIPSE_INSTANCE>".
+// Lets several complete flight stacks run side by side (parallel experiments).
+std::string service_name(const char* base);
+
 }  // namespace eclipse::ipc
