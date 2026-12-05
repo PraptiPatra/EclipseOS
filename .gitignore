@@ -9,3 +9,4 @@ dist/
 results/runs/
 *.log
 .DS_Store
+*.egg-info/

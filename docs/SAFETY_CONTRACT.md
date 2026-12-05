@@ -27,6 +27,29 @@ mode machine) and [`flight/src/apps/eclipse_shield.cpp`](../flight/src/apps/ecli
 | T5 | **A crash of the planner cannot corrupt Shield.** | Fault containment. | Separate processes with separate address spaces (QNX microkernel memory protection). | `test_core_process` C (Core killed by SIGSEGV) |
 | T6 | **Shield runs at a higher priority than the planner** (50 vs 20). | Heavy planning or a runaway planner must not delay safety decisions. | `SCHED_FIFO` priorities; on QNX the scheduler preempts lower-priority threads. | Measured in Stage 4 on QNX |
 
+### Restart policy (eclipse_launcher)
+
+- A Core that **crashes** is detected by the launcher (`waitpid`) and restarted after a 1.5 s
+  back-off. During that gap Shield issues fallback commands (T1) and reports the planner
+  down (T3), so a crash is always visible in the logs and telemetry.
+- A Core that **hangs** is still alive, so only Shield can notice it (heartbeat). Shield
+  sends `RESTART_CORE`; the launcher kills Core with `SIGKILL` and starts a new one.
+- A request that arrives less than 3 s after Core was started is ignored: Shield cannot know
+  that a fresh Core has not yet sent its first heartbeat.
+- Restarting cannot help a Core that is merely **starved of CPU** (for example by the
+  injected overload at priority 30). Shield therefore backs off exponentially between
+  requests (3, 6, 12 … 48 s) until the heartbeat returns. The launcher never blocks on a
+  child that is slow to die.
+
+### Note on Linux timing
+
+During development the stack also runs on Linux. With the injected overload (4 busy
+`SCHED_FIFO` threads on 4 CPUs), Linux's real-time throttling (`sched_rt_runtime_us` =
+950 ms per second) periodically pauses **all** real-time threads, Shield included. We
+measured Shield decisions up to about 40 ms past the 150 ms deadline there. QNX has no such
+global throttling, and T1 and T6 are measured on QNX 8.0 (Stage 4). This is one concrete
+reason the project targets an RTOS.
+
 ## Part B — Command rules
 
 Shield checks each proposal against these rules ([`check_action`](../flight/src/shield.cpp)).

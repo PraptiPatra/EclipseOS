@@ -64,11 +64,12 @@ def build_scenario(name: str, seed: int) -> Scenario:
                         n_tasks=36, initial_storage_mb=7000.0,
                         faults=[FaultEvent("radio_failure", a, a + rng.uniform(150, 200) * MIN, 0.0)])
     if name == "software_faults":
+        overload = _jitter(rng, 200)
         return Scenario(name, "Flight-software faults",
                         "Planner crash, CPU overload, planner hang and a biased temperature sensor.",
                         n_tasks=34,
                         faults=[FaultEvent("planner_crash", _jitter(rng, 100), None, 0.0),
-                                FaultEvent("cpu_overload", _jitter(rng, 200), None, 4.0),
+                                FaultEvent("cpu_overload", overload, overload + 45 * MIN, 4.0),
                                 FaultEvent("temp_sensor_bias", _jitter(rng, 280), None, float(rng.uniform(6, 10))),
                                 FaultEvent("planner_hang", _jitter(rng, 420), None, 0.0)])
     raise KeyError(f"unknown scenario {name!r}; choose from {SCENARIOS}")

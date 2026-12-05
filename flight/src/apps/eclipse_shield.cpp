@@ -67,6 +67,8 @@ struct Shield {
   // heartbeat
   int64_t last_hb = 0, prev_hb = 0;
   int64_t last_restart_req = 0;
+  int64_t restart_interval_ns = 3000 * kMs;  // doubles while the planner stays down
+  double last_hb_interval_ms = 0;
 
   rt::LatencyStats decide_stats{0};
   rt::LatencyStats hb_stats{0};
@@ -166,6 +168,8 @@ void Shield::decide_now(bool timed_out) {
   const int64_t now = rt::mono_ns();
   c.shield_latency_ms = (now - t_ready) / 1e6;
   c.e2e_ms = gw_receive_ns > 0 ? (now - static_cast<int64_t>(gw_receive_ns)) / 1e6 : 0;
+  c.heartbeat_age_ms = (now - last_hb) / 1e6;
+  c.heartbeat_interval_ms = last_hb_interval_ms;
   decide_stats.add(c.shield_latency_ms);
 
   IpcAck ack{};
@@ -192,21 +196,24 @@ void Shield::check_heartbeat(int64_t now) {
     state.planner_alive = false;
     event(EventCode::PlannerDown, 0, "planner heartbeat lost (%.0f ms) - fallback control", (now - last_hb) / 1e6);
   }
-  if (!state.planner_alive && now - last_restart_req > 3000 * kMs) {
+  // Restarting cannot help a planner that is merely starved of CPU, so repeated requests
+  // back off exponentially (3 s, 6 s, 12 s ... 48 s) until the heartbeat comes back.
+  if (!state.planner_alive && now - last_restart_req > restart_interval_ns) {
+    if (last_restart_req > 0) restart_interval_ns = std::min<int64_t>(restart_interval_ns * 2, 48'000 * kMs);
     last_restart_req = now;
-    if (!launcher) launcher = ipc::Connection::open(kNameLauncher, -1);
+    if (!launcher) launcher = ipc::Connection::open(ipc::service_name(kNameLauncher), -1);
     if (launcher && launcher->pulse(kPulseRestartCore, 0) == 0)
       rt::log(kWho, "asked launcher to restart eclipse_core");
   }
 }
 
 void Shield::run() {
-  ch = ipc::Channel::attach(kNameShield);
+  ch = ipc::Channel::attach(ipc::service_name(kNameShield));
   if (!ch) {
     rt::log(kWho, "cannot attach %s: %s", kNameShield, std::strerror(errno));
     return;
   }
-  gw = ipc::Connection::open(kNameGateway, 10'000 * kMs);
+  gw = ipc::Connection::open(ipc::service_name(kNameGateway), 10'000 * kMs);
   if (!gw) {
     rt::log(kWho, "gateway not reachable");
     return;
@@ -230,11 +237,16 @@ void Shield::run() {
 
     if (r.kind == ipc::RecvResult::Pulse) {
       if (r.code == kPulseHeartbeat) {
-        if (prev_hb > 0) hb_stats.add((t - prev_hb) / 1e6);
+        if (prev_hb > 0) {
+          last_hb_interval_ms = (t - prev_hb) / 1e6;
+          hb_stats.add(last_hb_interval_ms);
+        }
         prev_hb = t;
         last_hb = t;
         if (!state.planner_alive) {
           state.planner_alive = true;
+          restart_interval_ns = 3000 * kMs;
+          last_restart_req = 0;
           event(EventCode::PlannerUp, 0, "planner heartbeat restored");
         }
       } else if (r.code == kPulseSnapshotReady) {

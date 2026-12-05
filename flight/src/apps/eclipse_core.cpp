@@ -51,7 +51,7 @@ void heartbeat_thread() {
   std::unique_ptr<ipc::Connection> shield;
   while (!g_stop) {
     rt::sleep_ns(g_hb_period_ns.load());
-    if (!shield) shield = ipc::Connection::open(kNameShield, -1);
+    if (!shield) shield = ipc::Connection::open(ipc::service_name(kNameShield), -1);
     if (!shield) continue;
     const bool progressing = rt::mono_ns() - g_last_progress.load() < 500 * kMs;
     if (g_waiting.load() || progressing) {
@@ -107,8 +107,8 @@ struct Core {
   }
 
   bool connect() {
-    gw = ipc::Connection::open(kNameGateway, 10'000 * kMs);
-    shield = ipc::Connection::open(kNameShield, 10'000 * kMs);
+    gw = ipc::Connection::open(ipc::service_name(kNameGateway), 10'000 * kMs);
+    shield = ipc::Connection::open(ipc::service_name(kNameShield), 10'000 * kMs);
     return gw && shield;
   }
 
@@ -129,7 +129,7 @@ struct Core {
       if (gw->send(&req, sizeof req, &rep, sizeof rep, -1) != 0) {
         rt::log(kWho, "gateway lost (%s); reconnecting", std::strerror(errno));
         rt::sleep_ns(200 * kMs);
-        gw = ipc::Connection::open(kNameGateway, 10'000 * kMs);
+        gw = ipc::Connection::open(ipc::service_name(kNameGateway), 10'000 * kMs);
         if (!gw) return;
         continue;
       }
@@ -199,7 +199,7 @@ struct Core {
       IpcAck ack{};
       if (shield->send(&p, sizeof p, &ack, sizeof ack, 100 * kMs) != 0) {
         rt::log(kWho, "proposal for step %u not delivered: %s", step, std::strerror(errno));
-        shield = ipc::Connection::open(kNameShield, 1000 * kMs);
+        shield = ipc::Connection::open(ipc::service_name(kNameShield), 1000 * kMs);
         if (!shield) return;
       }
 
@@ -223,7 +223,7 @@ int main(int argc, char** argv) {
     if (std::strcmp(argv[i], "-p") == 0 && i + 1 < argc) prio = std::atoi(argv[++i]);
   rt::set_self_priority(prio, kWho);
 
-  auto ch = ipc::Channel::attach(kNameCore);
+  auto ch = ipc::Channel::attach(ipc::service_name(kNameCore));
   if (!ch) {
     rt::log(kWho, "cannot attach %s: %s", kNameCore, std::strerror(errno));
     return 1;

@@ -42,6 +42,10 @@ struct HealthBelief {
   double battery_factor = 1.0;  // estimated usable capacity / nominal
   double temp_bias_c = 0.0;     // suspected temperature-sensor bias (if detectable)
   uint32_t flags = 0;           // HealthFlag bits
+  uint32_t probe = 0;           // flagged hardware that is due for a re-test now (HealthFlag bits)
+  // Hardware is usable if it is believed healthy, or if a periodic re-test is due: without
+  // re-tests a unit that recovered (e.g. a radio outage ending) would never be used again.
+  bool usable(uint32_t flag) const { return !(flags & flag) || (probe & flag); }
 };
 
 struct ModelState {
