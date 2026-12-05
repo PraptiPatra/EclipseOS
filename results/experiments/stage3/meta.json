@@ -1,0 +1,77 @@
+{
+  "started": "2026-12-05T16:54:27",
+  "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20
+  ],
+  "arms": [
+    "C0_static",
+    "C1_reactive",
+    "C2_predictive",
+    "C2_adaptive",
+    "C0_static_noshield",
+    "C1_reactive_noshield",
+    "C2_predictive_noshield",
+    "C2_predictive_nosporadic"
+  ],
+  "scenarios": [
+    "nominal",
+    "solar_degradation",
+    "power_stress",
+    "comms_storage",
+    "software_faults"
+  ],
+  "arm_config": {
+    "C0_static": {
+      "controller": "static"
+    },
+    "C1_reactive": {
+      "controller": "reactive"
+    },
+    "C2_predictive": {
+      "controller": "predictive",
+      "margin_mode": "fixed"
+    },
+    "C2_adaptive": {
+      "controller": "predictive",
+      "margin_mode": "adaptive"
+    },
+    "C0_static_noshield": {
+      "controller": "static",
+      "shield_enabled": false
+    },
+    "C1_reactive_noshield": {
+      "controller": "reactive",
+      "shield_enabled": false
+    },
+    "C2_predictive_noshield": {
+      "controller": "predictive",
+      "margin_mode": "fixed",
+      "shield_enabled": false
+    },
+    "C2_predictive_nosporadic": {
+      "controller": "predictive",
+      "margin_mode": "fixed",
+      "sporadic": "off"
+    }
+  },
+  "platform": "Linux"
+}
