@@ -13,7 +13,10 @@ add_library(eclipse_common STATIC
   src/protocol.cpp
   src/rt.cpp
   src/ipc_qnx.cpp
-  src/ipc_posix.cpp)
+  src/ipc_posix.cpp
+  src/model.cpp
+  src/fdir.cpp
+  src/shield.cpp)
 target_include_directories(eclipse_common PUBLIC include)
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "QNX")
   find_package(Threads REQUIRED)
@@ -24,3 +27,14 @@ enable_testing()
 add_executable(test_ipc tests/test_ipc.cpp)
 target_link_libraries(test_ipc eclipse_common)
 add_test(NAME ipc COMMAND test_ipc)
+add_executable(test_shield tests/test_shield.cpp)
+target_link_libraries(test_shield eclipse_common)
+add_test(NAME shield COMMAND test_shield)
+
+# ---------------------------------------------------------------- onboard processes
+add_executable(eclipse_shield src/apps/eclipse_shield.cpp)
+target_link_libraries(eclipse_shield eclipse_common)
+
+add_executable(test_shield_process tests/test_shield_process.cpp)
+target_link_libraries(test_shield_process eclipse_common)
+add_test(NAME shield_process COMMAND test_shield_process $<TARGET_FILE:eclipse_shield>)
