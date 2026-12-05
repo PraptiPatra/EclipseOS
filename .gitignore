@@ -10,3 +10,4 @@ results/runs/
 *.log
 .DS_Store
 *.egg-info/
+results/experiments/*/histories/
