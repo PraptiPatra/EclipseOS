@@ -16,7 +16,8 @@ add_library(eclipse_common STATIC
   src/ipc_posix.cpp
   src/model.cpp
   src/fdir.cpp
-  src/shield.cpp)
+  src/shield.cpp
+  src/planner.cpp)
 target_include_directories(eclipse_common PUBLIC include)
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "QNX")
   find_package(Threads REQUIRED)
@@ -31,6 +32,10 @@ add_executable(test_shield tests/test_shield.cpp)
 target_link_libraries(test_shield eclipse_common)
 add_test(NAME shield COMMAND test_shield)
 
+add_executable(test_planner tests/test_planner.cpp)
+target_link_libraries(test_planner eclipse_common)
+add_test(NAME planner COMMAND test_planner)
+
 # ---------------------------------------------------------------- onboard processes
 add_executable(eclipse_shield src/apps/eclipse_shield.cpp)
 target_link_libraries(eclipse_shield eclipse_common)
@@ -38,3 +43,10 @@ target_link_libraries(eclipse_shield eclipse_common)
 add_executable(test_shield_process tests/test_shield_process.cpp)
 target_link_libraries(test_shield_process eclipse_common)
 add_test(NAME shield_process COMMAND test_shield_process $<TARGET_FILE:eclipse_shield>)
+
+add_executable(eclipse_core src/apps/eclipse_core.cpp)
+target_link_libraries(eclipse_core eclipse_common)
+
+add_executable(test_core_process tests/test_core_process.cpp)
+target_link_libraries(test_core_process eclipse_common)
+add_test(NAME core_process COMMAND test_core_process $<TARGET_FILE:eclipse_core> $<TARGET_FILE:eclipse_shield>)

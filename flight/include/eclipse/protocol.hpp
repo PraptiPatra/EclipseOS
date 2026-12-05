@@ -247,6 +247,9 @@ struct SnapshotReply {
   MeasMsg meas;
   ConfigMsg cfg;
   double gw_receive_mono_ns;  // when the gateway received the measurement
+  uint8_t last_action;        // the command actually executed during the last step
+  uint8_t pad[3];
+  int32_t last_task_id;
 };
 
 struct GetContextReq {

@@ -1,0 +1,83 @@
+# Eclipse Shield — Safety Contract
+
+Eclipse Shield is EclipseOS's **runtime-assurance** layer. It follows the *Simplex
+architecture* idea used in safety-critical autonomy: a complex, high-performance controller
+(Eclipse Core's planners) is paired with a small, simple, independently running supervisor
+that can always take over. The planner may be clever; Shield must be easy to trust.
+
+This document states every promise Shield makes, why it exists, and which automated test
+demonstrates it. Source: [`flight/src/shield.cpp`](../flight/src/shield.cpp) (rules and
+mode machine) and [`flight/src/apps/eclipse_shield.cpp`](../flight/src/apps/eclipse_shield.cpp)
+(the process).
+
+> **Scope.** Shield is a research prototype. It is not formally verified or flight-qualified.
+> Its guarantees hold under the stated assumptions; timing guarantees are only meaningful
+> when measured on QNX, not on the Linux development fallback.
+
+---
+
+## Part A — Timing and independence guarantees
+
+| # | Guarantee | Why it exists | How it is achieved | Test |
+|---|---|---|---|---|
+| T1 | **Every control step receives a command before Shield's decision deadline** (default 150 ms after the measurement arrives) — whether the planner is healthy, slow, hung or crashed. | A late command is as bad as a wrong one in a real-time system. | Every wait in Shield is bounded (`TimerTimeout` + `MsgReceive` on QNX). If no valid proposal arrives in time, Shield issues the fallback. | `test_shield_process` B, `test_core_process` B/C |
+| T2 | **Shield never blocks on the planner.** | If Shield waited for a crashed planner it would freeze with it. | Core *sends* proposals to Shield; Shield replies instantly and never sends a blocking message to Core. | `test_core_process` B (Core in an infinite loop; Shield still decides on time) |
+| T3 | **A planner failure is detected within the heartbeat timeout** (default 1000 ms). | Silent failures must become visible. | Core's heartbeat thread pulses only while the planning loop makes progress, so a *hang* stops the heartbeat even though the process is alive. | `test_shield_process` C, `test_core_process` B |
+| T4 | **Shield requests a restart of a failed planner and resumes using it when its heartbeat returns.** | Recovery of operations, not just survival. | `RESTART_CORE` pulse to `eclipse_launcher`; planner marked alive on the next heartbeat. | `test_shield_process` C/D, `test_core_process` C |
+| T5 | **A crash of the planner cannot corrupt Shield.** | Fault containment. | Separate processes with separate address spaces (QNX microkernel memory protection). | `test_core_process` C (Core killed by SIGSEGV) |
+| T6 | **Shield runs at a higher priority than the planner** (50 vs 20). | Heavy planning or a runaway planner must not delay safety decisions. | `SCHED_FIFO` priorities; on QNX the scheduler preempts lower-priority threads. | Measured in Stage 4 on QNX |
+
+## Part B — Command rules
+
+Shield checks each proposal against these rules ([`check_action`](../flight/src/shield.cpp)).
+IDLE and SAFE are always permitted by the resource rules — they cannot endanger anything.
+
+| # | Rule | Why | Test (`test_shield`) |
+|---|---|---|---|
+| R1 | **Energy:** after executing the action for one step, the battery must still be able to ride out the next eclipse on essential load (plus heater if cold) without dropping below the **emergency reserve (15 %)**. | Running out of energy in eclipse is the most likely way for a small solar-powered spacecraft to be lost. | rules #2 |
+| R2 | **Thermal:** the one-step temperature prediction must stay below T<sub>max</sub> − 1 °C (− 5 °C when the temperature sensor is suspect). | Protect electronics; be more cautious when the sensor cannot be trusted. | rules #8 |
+| R3 | **Storage:** imaging requires free space for the remaining data of the task. | Data captured without space is lost. | rules #6 |
+| R4 | **Hardware health:** no imaging if the camera is believed failed, no downlink if the radio is believed failed — except a periodic **re-test probe** every 10 steps. | Don't waste energy on dead hardware; notice if it recovers. | rules + fdir |
+| R5 | **Task validity:** the target must exist, be unfinished, be inside its window, be completable before its deadline, and be in sunlight if it needs it. | Imaging outside the window or in the dark produces nothing. | rules #6 |
+| R6 | **Contact:** downlink only during a predicted ground pass. | The radio cannot reach anyone otherwise. | rules #7 |
+| R7 | **Fresh measurements:** no discretionary action on invalid (stale) measurements. | Never spend resources based on data you know is old. | fdir dropout |
+| R8 | **Freshness of the proposal:** a proposal for a different step is rejected as stale. | An old plan may no longer match the spacecraft's state. | rules #5 |
+| R9 | **Mode permissions:** SAFE allows only SAFE; RECOVERY forbids imaging. | Modes concentrate the response to emergencies. | rules #3, #4 |
+
+When a rule fails, the rejection reasons are recorded as a bitmask (`RejectReason` in
+[`protocol.hpp`](../flight/include/eclipse/protocol.hpp)) and sent to Mission Control, so every
+override can be explained to the operator.
+
+## Part C — Mode machine
+
+```
+            any fault believed / planner down                 SOC < 15 %, brownout,
+  NOMINAL ─────────────────────────────────▶ DEGRADED          or T > Tmax + 2 °C
+     ▲   ◀───────────────────────────────────   │   ─────────────────────────────▶ SAFE
+     │              all clear                    │                                  │
+     └─────────────────── RECOVERY ◀─────────────┴─── SOC ≥ 30 %, sunlit, T OK ◀────┘
+                         (no imaging)                 for 3 consecutive steps
+                         5 good steps → NOMINAL/DEGRADED
+```
+
+The 15 % / 30 % thresholds form a **hysteresis** band, so the spacecraft does not oscillate in
+and out of SAFE mode around a single threshold.
+
+## Part D — Fallback policy
+
+With no acceptable proposal Shield commands **IDLE** (essential loads only), or **SAFE** when in
+SAFE mode or below the emergency reserve. The fallback is deliberately conservative: it keeps
+the spacecraft alive and waits for the planner, rather than trying to be clever itself.
+
+## Part E — Ablation
+
+Setting `shield_enabled = 0` executes the planner's proposals unchecked (timing fallback still
+applies). Comparing missions with and without Shield measures what Shield is worth — see the
+research results.
+
+## Assumptions
+
+- The gateway and the IPC channels between gateway and Shield remain functional.
+- The onboard prediction model is approximately right over one control step (one minute).
+- Fault detection relies on persistence; faults faster than a few control steps may act before
+  they are detected — Shield's per-step rules are the backstop for that window.
