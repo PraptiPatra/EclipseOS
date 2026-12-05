@@ -25,7 +25,9 @@ pulses).
 | `ground/eclipse_twin/` | Physics simulator: orbit (circular, J2, SGP4/TLE), eclipses, power, thermal, storage, ground passes, faults |
 | `ground/eclipse_link/` | Link between the twin and the flight software (TCP, byte-exact protocol mirror, mission runner, CLI) |
 | `flight/` | C++17 flight software: `eclipse_gateway`, `eclipse_shield`, `eclipse_core`, `eclipse_launcher`, `eclipse_load` |
+| `ground/eclipse_lab/` | Experiment runner (parallel flight stacks) and statistics/figures |
 | `docs/SAFETY_CONTRACT.md` | What Shield guarantees, and under which assumptions |
+| `docs/RESULTS.md` | Experimental results (generated) |
 
 ## Developer quick start (Linux, POSIX fallback IPC)
 
@@ -49,6 +51,17 @@ cd ground && python -m eclipse_link.fly --build ../flight/build --scenario softw
 
 Scenarios: `nominal`, `solar_degradation`, `power_stress`, `comms_storage`,
 `software_faults`, or `all`. Controllers: `static`, `reactive`, `predictive`, or `all`.
+
+Run the experiment grid (all controllers × scenarios × 20 seeds, plus ablations) and
+regenerate `docs/RESULTS.md`:
+
+```bash
+cd ground && python -m eclipse_lab.experiments --build ../flight/build --out ../results/experiments/stage3 --seeds 1-20
+```
+
+```bash
+cd ground && python -m eclipse_lab.analysis ../results/experiments/stage3 --report ../docs/RESULTS.md
+```
 
 ## License
 

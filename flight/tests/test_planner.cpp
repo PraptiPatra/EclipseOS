@@ -211,12 +211,43 @@ static void test_speed() {
   CHECK(worst < 80.0);
 }
 
+static void test_margin_calibrator() {
+  std::printf("adaptive margin: learns from hindcasts how wrong the model is\n");
+  ContextMsg cm = base_ctx();
+  Context ctx(cm);
+  // "Truth": the solar array really delivers 60 % of nominal.
+  HealthBelief truth;
+  truth.solar_factor = 0.6;
+  PowerThermalModel world(&ctx, truth);
+  auto run = [&](const HealthBelief& belief) {
+    MarginCalibrator cal;
+    ModelState s{0, 0.6 * 40, 20, 0, 0, false};
+    for (int k = 0; k < 150; ++k) {
+      MeasMsg m = meas(s.t, s.energy_wh / 40 * 100, 0);
+      cal.update(m, 20, Action::Idle, 0, ctx, belief);
+      world.step(s, Action::Idle, 60, 0.0);
+    }
+    return cal;
+  };
+  MarginCalibrator wrong = run(HealthBelief{});  // onboard model believes a healthy array
+  MarginCalibrator right = run(truth);           // onboard model knows the truth
+  auto mw = wrong.lead_margins(), mr = right.lead_margins();
+  std::printf("   model wrong: margin %.2f / %.2f / %.2f / %.2f %% at 5/15/30/60 min\n", mw[0], mw[1], mw[2], mw[3]);
+  std::printf("   model right: margin %.2f / %.2f / %.2f / %.2f %%\n", mr[0], mr[1], mr[2], mr[3]);
+  CHECK(mw[3] > 2.0);           // an optimistic model earns a large margin ...
+  CHECK(mw[3] > mw[0]);         // ... growing with look-ahead
+  CHECK(mr[3] < 0.5);           // a correct model needs (almost) none (no sensor noise here)
+  CHECK(wrong.margin_at(0) == 0.0);
+  CHECK(wrong.margin_at(10) > wrong.margin_at(5) - 1e-9);
+}
+
 int main() {
   test_brief_radio_example();
   test_science_choice();
   test_static_ignores_battery();
   test_anytime();
   test_degraded_solar_belief();
+  test_margin_calibrator();
   test_speed();
   if (failures) {
     std::printf("test_planner: %d check(s) FAILED\n", failures);

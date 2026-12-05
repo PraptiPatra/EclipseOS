@@ -20,12 +20,14 @@ mode machine) and [`flight/src/apps/eclipse_shield.cpp`](../flight/src/apps/ecli
 
 | # | Guarantee | Why it exists | How it is achieved | Test |
 |---|---|---|---|---|
-| T1 | **Every control step receives a command before Shield's decision deadline** (default 150 ms after the measurement arrives) — whether the planner is healthy, slow, hung or crashed. | A late command is as bad as a wrong one in a real-time system. | Every wait in Shield is bounded (`TimerTimeout` + `MsgReceive` on QNX). If no valid proposal arrives in time, Shield issues the fallback. | `test_shield_process` B, `test_core_process` B/C |
+| T1 | **Every control step receives a command before Shield's decision deadline** (default 150 ms after the measurement arrives) — whether the planner is healthy, slow, hung, crashed or starved of CPU. | A late command is as bad as a wrong one in a real-time system. | Every wait in Shield is bounded (`TimerTimeout` + `MsgReceive` on QNX). Shield decides a 10 ms guard interval before the deadline; if no valid proposal has arrived by then, it issues the fallback. | `test_shield_process` B, `test_core_process` B/C |
 | T2 | **Shield never blocks on the planner.** | If Shield waited for a crashed planner it would freeze with it. | Core *sends* proposals to Shield; Shield replies instantly and never sends a blocking message to Core. | `test_core_process` B (Core in an infinite loop; Shield still decides on time) |
 | T3 | **A planner failure is detected within the heartbeat timeout** (default 1000 ms). | Silent failures must become visible. | Core's heartbeat thread pulses only while the planning loop makes progress, so a *hang* stops the heartbeat even though the process is alive. | `test_shield_process` C, `test_core_process` B |
 | T4 | **Shield requests a restart of a failed planner and resumes using it when its heartbeat returns.** | Recovery of operations, not just survival. | `RESTART_CORE` pulse to `eclipse_launcher`; planner marked alive on the next heartbeat. | `test_shield_process` C/D, `test_core_process` C |
 | T5 | **A crash of the planner cannot corrupt Shield.** | Fault containment. | Separate processes with separate address spaces (QNX microkernel memory protection). | `test_core_process` C (Core killed by SIGSEGV) |
 | T6 | **Shield runs at a higher priority than the planner** (50 vs 20). | Heavy planning or a runaway planner must not delay safety decisions. | `SCHED_FIFO` priorities; on QNX the scheduler preempts lower-priority threads. | Measured in Stage 4 on QNX |
+
+| T7 | **The planner keeps a guaranteed share of the CPU** (default 20 ms every 100 ms) even when a runaway task runs at a priority above it. | Without it, a CPU overload silences the planner for its whole duration, and Shield can only keep the spacecraft safe, not productive. | Eclipse Core's planning thread is a POSIX sporadic server (`SCHED_SPORADIC`): priority 35 for its budget, then 20. Because its budget is capped, it can never starve anything below priority 35 either. Its heartbeat thread runs at 34. | `experiments` ablation `C2_predictive_nosporadic` (Linux emulation); measured on QNX in Stage 4 |
 
 ### Restart policy (eclipse_launcher)
 
@@ -37,9 +39,15 @@ mode machine) and [`flight/src/apps/eclipse_shield.cpp`](../flight/src/apps/ecli
 - A request that arrives less than 3 s after Core was started is ignored: Shield cannot know
   that a fresh Core has not yet sent its first heartbeat.
 - Restarting cannot help a Core that is merely **starved of CPU** (for example by the
-  injected overload at priority 30). Shield therefore backs off exponentially between
-  requests (3, 6, 12 … 48 s) until the heartbeat returns. The launcher never blocks on a
-  child that is slow to die.
+  injected overload at priority 30, if starvation protection is off). Before acting on a
+  request, the launcher **diagnoses** Core over 100 ms: CPU time used and run state
+  (Linux `/proc/<pid>/task/*/{schedstat,stat}`; QNX `DCMD_PROC_INFO` and
+  `DCMD_PROC_TIDSTATUS` on `/proc/<pid>/as`).
+  - busy (> 50 % of a CPU) → **hung** in a loop → restart;
+  - ready to run but < 5 % CPU → **starved** → restart withheld, event reported;
+  - otherwise → blocked/unresponsive → restart.
+- Shield also backs off exponentially between requests (3, 6, 12 … 48 s) until the
+  heartbeat returns. The launcher never blocks on a child that is slow to die.
 
 ### Note on Linux timing
 
@@ -94,9 +102,11 @@ the spacecraft alive and waits for the planner, rather than trying to be clever 
 
 ## Part E — Ablation
 
-Setting `shield_enabled = 0` executes the planner's proposals unchecked (timing fallback still
-applies). Comparing missions with and without Shield measures what Shield is worth — see the
-research results.
+Setting `shield_enabled = 0` removes the independent supervisor: the planner's proposals are
+executed unchecked, the mode machine does not force SAFE, and when no proposal arrives (planner
+crashed, hung or starved) nothing new is commanded, so the spacecraft keeps executing its
+last command. Comparing missions with and without Shield measures what Shield is worth; see
+`docs/RESULTS.md` §3.
 
 ## Assumptions
 
