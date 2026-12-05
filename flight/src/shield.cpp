@@ -127,24 +127,44 @@ Action fallback_action(const ShieldState& st, const ShieldParams& p, const MeasM
   return Action::Idle;
 }
 
+static Verdict decide_impl(ShieldState& st, const ShieldParams& p, const Proposal& prop, uint32_t step,
+                           const MeasMsg& m, const Context& ctx, const HealthEstimator& fdir, bool shield_enabled);
+
 Verdict decide(ShieldState& st, const ShieldParams& p, const Proposal& prop, uint32_t step,
                const MeasMsg& m, const Context& ctx, const HealthEstimator& fdir, bool shield_enabled) {
+  Verdict v = decide_impl(st, p, prop, step, m, ctx, fdir, shield_enabled);
+  st.last_action = v.action;
+  st.last_task = v.task_id;
+  return v;
+}
+
+static Verdict decide_impl(ShieldState& st, const ShieldParams& p, const Proposal& prop, uint32_t step,
+                           const MeasMsg& m, const Context& ctx, const HealthEstimator& fdir, bool shield_enabled) {
   Verdict v;
+  const bool fresh = prop.present && prop.step == step;
+  if (!shield_enabled) {
+    // Ablation: no independent supervisor. A proposal is executed unchecked; without one,
+    // nothing new is commanded and the spacecraft keeps doing what it was doing.
+    v.mode = st.mode;
+    v.source = CommandSource::Unchecked;
+    if (fresh) {
+      v.action = prop.action;
+      v.task_id = prop.task_id;
+    } else {
+      v.action = st.last_action;
+      v.task_id = st.last_task;
+      v.reasons = prop.present ? kRejStale : kRejNoProposal;
+    }
+    return v;
+  }
   v.mode_changed = update_mode(st, p, m, ctx, fdir);
   v.mode = st.mode;
   st.steps_since_probe++;
 
-  const bool fresh = prop.present && prop.step == step;
   if (!fresh) {
     v.reasons = !st.planner_alive ? kRejPlannerDown : (prop.present ? kRejStale : kRejNoProposal);
     v.action = fallback_action(st, p, m, fdir);
     v.source = st.mode == Mode::Safe ? CommandSource::ShieldSafeMode : CommandSource::ShieldFallback;
-    return v;
-  }
-  if (!shield_enabled) {  // ablation: the planner's command is executed unchecked
-    v.action = prop.action;
-    v.task_id = prop.task_id;
-    v.source = CommandSource::Unchecked;
     return v;
   }
   v.reasons = check_action(prop.action, prop.task_id, st, p, m, ctx, fdir);

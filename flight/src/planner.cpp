@@ -135,7 +135,7 @@ struct Node {
   Action a;
   int16_t task;   // task id (0 = none)
   float soc_pct, temp_c;
-  bool safe_lineage;  // every action so far was IDLE: feasible by construction
+  bool safe_lineage;  // follows the frugal baseline exactly: feasible by construction
 };
 
 const char* prune_text(uint8_t p) {
@@ -163,7 +163,14 @@ PlanOutput PredictivePlanner::plan(const PlannerInput& in) {
   const int W = std::max<int>(1, static_cast<int>(cfg.beam_width));
   const bool radio_ok = in.health.usable(kHfRadio);
   const bool camera_ok = in.health.usable(kHfCamera);
-  const double margin = cfg.solar_margin;
+  // Fixed mode: plan as if the Sun gave `solar_margin` less than forecast. Adaptive mode:
+  // plan with the best-estimate model and keep an extra SOC margin learned from how wrong
+  // that model has actually been at each look-ahead time (see calibrator.hpp).
+  const bool adaptive = cfg.margin_mode == 1 && in.calib != nullptr;
+  const double margin = adaptive ? 0.0 : cfg.solar_margin;
+  std::vector<double> extra(H + 2, 0.0);
+  if (adaptive)
+    for (int d = 0; d <= H + 1; ++d) extra[d] = in.calib->margin_at(d);
   const double tmax = c.temp_max_c - cfg.temp_margin_c;
 
   // ---- root node from the measured state
@@ -188,12 +195,16 @@ PlanOutput PredictivePlanner::plan(const PlannerInput& in) {
   // only ran essential loads. A plan may dip below the reserve only where this baseline
   // does too, i.e. discretionary activity may never cause or deepen a reserve violation,
   // even one that happens minutes later (e.g. after a radio pass, deep in eclipse).
+  auto frugal = [&](double soc_pct, int depth) {
+    return soc_pct < cfg.reserve_pct + 15.0 + extra[std::max(0, depth)] ? Action::Safe : Action::Idle;
+  };
   std::vector<double> idle_soc(H + 1, 100.0);
   {
     ModelState b = root.s;
     idle_soc[0] = m.soc_pct;
     for (int d = 1; d <= H; ++d) {
-      model.step(b, Action::Idle, dt, margin);
+      // Most frugal behaviour: power-save when energy is tight, idle otherwise.
+      model.step(b, frugal(b.energy_wh / cap * 100.0, d - 1), dt, margin);
       idle_soc[d] = b.energy_wh / cap * 100.0;
     }
   }
@@ -202,8 +213,10 @@ PlanOutput PredictivePlanner::plan(const PlannerInput& in) {
   // if idling from here would still breach the reserve later, the plan is pruned at once
   // instead of crowding viable plans out of the beam.
   std::vector<double> idle_min_ahead(H + 2, 100.0);
-  for (int j = H; j >= 0; --j)
-    idle_min_ahead[j] = idle_soc[j] >= 99.5 ? idle_soc[j] : std::min(idle_soc[j], idle_min_ahead[j + 1]);
+  for (int j = H; j >= 0; --j) {
+    const double v = idle_soc[j] - extra[j];  // pessimistic (calibrated) baseline
+    idle_min_ahead[j] = idle_soc[j] >= 99.5 ? v : std::min(v, idle_min_ahead[j + 1]);
+  }
 
   std::vector<std::vector<Node>> levels;
   levels.reserve(H + 1);
@@ -230,6 +243,10 @@ PlanOutput PredictivePlanner::plan(const PlannerInput& in) {
       const double t = n.s.t;
       cands.clear();
       cands.emplace_back(Action::Idle, -1);
+      // Power-save (SAFE loads: 3 W instead of 5 W). Considered when energy is getting
+      // tight; it is the only way to recover when even idling loses energy each orbit
+      // (e.g. a badly degraded solar array).
+      if (frugal(n.s.energy_wh / cap * 100.0, d) == Action::Safe) cands.emplace_back(Action::Safe, -1);
       if (n.s.raw_mb > 1.0) cands.emplace_back(Action::Process, -1);
       if (radio_ok && ctx.in_contact(t) && n.s.raw_mb + n.s.processed_mb > 1.0) cands.emplace_back(Action::Downlink, -1);
       if (camera_ok) {
@@ -257,7 +274,7 @@ PlanOutput PredictivePlanner::plan(const PlannerInput& in) {
         ch.parent = ni;
         ch.a = a;
         ch.task = ti >= 0 ? static_cast<int16_t>(c.tasks[ti].id) : 0;
-        ch.safe_lineage = n.safe_lineage && a == Action::Idle;
+        ch.safe_lineage = n.safe_lineage && a == frugal(n.s.energy_wh / cap * 100.0, d);
         const double soc_before = ch.s.energy_wh / cap * 100.0;
         const double temp_before = ch.s.temp_c;
         const double raw_eq_before = ch.s.raw_mb + ch.s.processed_mb / c.compression_ratio;
@@ -271,15 +288,17 @@ PlanOutput PredictivePlanner::plan(const PlannerInput& in) {
         // ---- hard constraints
         uint8_t prune = kNone;
         const double deficit = idle_soc[d + 1] - soc;  // % below the do-nothing baseline
-        if (soc < cfg.reserve_pct && deficit > 0.05) prune = kPruneEnergy;
+        const double soc_lo = soc - extra[d + 1];       // calibrated pessimistic SOC
+        if (soc_lo < cfg.reserve_pct && deficit > 0.05) prune = kPruneEnergy;
         else if (deficit > 0.05 && idle_min_ahead[d + 1] - deficit < cfg.reserve_pct &&
                  idle_min_ahead[d + 1] >= cfg.reserve_pct)
           prune = kPruneEnergy;  // idling from here on would still breach the reserve later
-        else if (discretionary && soc < cfg.reserve_pct && soc < soc_before) prune = kPruneEnergy;
-        else if (soc < cfg.emergency_pct && a != Action::Idle) prune = kPruneEnergy;
+        else if (discretionary && soc_lo < cfg.reserve_pct && soc < soc_before) prune = kPruneEnergy;
+        else if (soc_lo < cfg.emergency_pct && a != Action::Idle) prune = kPruneEnergy;
         else if (sr.brownout && a != Action::Idle) prune = kPruneEnergy;
         else if (discretionary && ch.s.temp_c > tmax && ch.s.temp_c > temp_before) prune = kPruneThermal;
         else if (ch.s.raw_mb + ch.s.processed_mb > c.storage_capacity_mb) prune = kPruneStorage;
+        if (ch.safe_lineage && (prune == kPruneEnergy)) prune = kNone;  // it *is* the baseline
         if (prune) {
           if (d == 0 && a == Action::Science) root_prune[ti] = prune;
           continue;
@@ -303,7 +322,8 @@ PlanOutput PredictivePlanner::plan(const PlannerInput& in) {
         double extra_wh = (sr.load_w - model.load_w(Action::Idle, ch.s.heater_on)) * dt / 3600.0;
         double cost = cfg.lambda_energy * std::max(0.0, extra_wh);
         if (a != n.a || ch.task != n.task) cost += cfg.lambda_switch;
-        double x = std::max(0.0, (cfg.reserve_pct + 10.0 - soc) / 10.0);
+        if (a == Action::Safe) cost += kPowerSaveCost;  // operational cost of power-save mode
+        double x = std::max(0.0, (cfg.reserve_pct + 10.0 - soc_lo) / 10.0);
         cost += cfg.lambda_risk * 0.05 * x * x;
         ch.score = n.score + gain * discount - cost;  // prefer value sooner (it is less uncertain)
         ch.soc_pct = static_cast<float>(soc);
@@ -360,8 +380,9 @@ PlanOutput PredictivePlanner::plan(const PlannerInput& in) {
       double s0 = std::max(c.eclipses[e].start_s, n.s.t), s1 = std::min(c.eclipses[e].end_s, sun_back);
       if (s1 > s0) dark += s1 - s0;
     }
-    double need = model.load_w(Action::Idle, false) * dark / 3600.0 / c.eta_discharge;
-    double shortfall = cfg.reserve_pct / 100.0 * cap - (n.s.energy_wh - need);
+    // essential load (plus the heater if it is believed stuck on) through the next eclipse
+    double need = model.load_w(Action::Idle, (in.health.flags & kHfHeaterStuck) != 0) * dark / 3600.0 / c.eta_discharge;
+    double shortfall = (cfg.reserve_pct + extra[H + 1]) / 100.0 * cap - (n.s.energy_wh - need);
     if (shortfall > 0) v -= 20.0 * shortfall;
     v += 0.5 * n.s.energy_wh;  // stored energy has some value
     if (v > best_score) best_score = v, best = i;
@@ -392,6 +413,14 @@ PlanOutput PredictivePlanner::plan(const PlannerInput& in) {
   }
   s.depth = static_cast<uint16_t>(depth);
   s.truncated = truncated;
+  if (in.calib) {  // telemetry: how wrong the model has been, and the margin in use
+    auto mg = in.calib->lead_margins();
+    auto bs = in.calib->lead_means();
+    for (int i = 0; i < 4; ++i) {
+      s.margin_lead[i] = adaptive ? mg[i] : 0.0f;
+      s.bias_lead[i] = bs[i];
+    }
+  }
   s.expansions = expansions;
   s.score = best_score;
   s.compute_ms = rt::ms_since(t_start);

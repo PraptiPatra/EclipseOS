@@ -197,7 +197,7 @@ int main(int argc, char** argv) {
     CHECK(c.step == k);
     CHECK(c.source == static_cast<uint8_t>(CommandSource::ShieldFallback));
     CHECK(c.reject_reasons & kRejNoProposal);
-    CHECK(c.shield_latency_ms >= 145 && c.shield_latency_ms < 300);
+    CHECK(c.shield_latency_ms >= 135 && c.shield_latency_ms < 150);
     std::printf("   step %u fallback after %.1f ms\n", k, c.shield_latency_ms);
   }
 

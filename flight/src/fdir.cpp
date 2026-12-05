@@ -72,10 +72,26 @@ std::vector<std::string> HealthEstimator::update(const MeasMsg& m, const Context
         double f = flow_wh_ / (dsoc / 100.0 * c.battery_capacity_wh);
         if (f > 0.2 && f < 1.3) {
           // smooth, and change the flag only on consistent evidence (hysteresis)
+          // Detection uses a smoothed ratio (robust to noise). Once a fade is detected, the
+          // capacity estimate uses only evidence gathered since then: anchoring it to the
+          // old healthy value made the estimate lag (0.75 believed vs 0.55 true) and the
+          // planner then under-predicted the eclipse drain.
           battery_ema_ = std::clamp(0.5 * battery_ema_ + 0.5 * f, 0.2, 1.0);
-          if (battery_ema_ < 0.8) set_flag(kHfBatteryFade, true, "battery capacity fade", ev);
-          else if (battery_ema_ > 0.9) set_flag(kHfBatteryFade, false, "battery capacity fade", ev);
-          belief_.battery_factor = (belief_.flags & kHfBatteryFade) ? battery_ema_ : 1.0;
+          const bool was = belief_.flags & kHfBatteryFade;
+          if (!was && battery_ema_ < 0.8) {
+            set_flag(kHfBatteryFade, true, "battery capacity fade", ev);
+            fade_sum_ = fade_n_ = 0;
+          } else if (was && battery_ema_ > 0.9) {
+            set_flag(kHfBatteryFade, false, "battery capacity fade", ev);
+          }
+          if (belief_.flags & kHfBatteryFade) {
+            if (fade_n_ >= 4) fade_sum_ *= 3.0 / 4.0, fade_n_ = 3;  // keep it responsive
+            fade_sum_ += f;
+            ++fade_n_;
+            belief_.battery_factor = std::clamp(fade_sum_ / fade_n_, 0.2, 1.0);
+          } else {
+            belief_.battery_factor = 1.0;
+          }
         }
         flow_wh_ = 0;
         soc_start_ = m.soc_pct;

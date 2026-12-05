@@ -52,6 +52,8 @@ class HealthEstimator {
   // battery
   double flow_wh_ = 0, soc_start_ = -1;
   double battery_ema_ = 1.0;
+  double fade_sum_ = 0;  // capacity evidence since the fade was detected
+  int fade_n_ = 0;
   int radio_probe_ = 0, camera_probe_ = 0;  // steps waited since the last re-test
   bool pass_tested_ = false;                // radio re-tested during the current pass
   static constexpr int kProbeInterval = 10;  // smoothed capacity ratio (used once the fade flag is set)

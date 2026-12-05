@@ -13,6 +13,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 
 namespace eclipse::ipc {
 std::string service_name(const char* base) {
@@ -33,6 +34,73 @@ bool set_self_priority(int prio, const char* who) {
     return false;
   }
   return true;
+}
+
+bool set_self_sporadic(const SporadicParams& p, const char* who) {
+#ifdef __QNXNTO__
+  sched_param sp{};
+  sp.sched_priority = p.high;
+  sp.sched_ss_low_priority = p.low;
+  sp.sched_ss_max_repl = 8;
+  sp.sched_ss_init_budget.tv_sec = static_cast<time_t>(p.budget_ns / 1'000'000'000);
+  sp.sched_ss_init_budget.tv_nsec = static_cast<long>(p.budget_ns % 1'000'000'000);
+  sp.sched_ss_repl_period.tv_sec = static_cast<time_t>(p.period_ns / 1'000'000'000);
+  sp.sched_ss_repl_period.tv_nsec = static_cast<long>(p.period_ns % 1'000'000'000);
+  int rc = pthread_setschedparam(pthread_self(), SCHED_SPORADIC, &sp);
+  if (rc != 0) {
+    log(who, "warning: SCHED_SPORADIC not set (%s)", std::strerror(rc));
+    return false;
+  }
+  log(who, "SCHED_SPORADIC: priority %d for %.0f ms every %.0f ms, otherwise %d", p.high, p.budget_ns / 1e6,
+      p.period_ns / 1e6, p.low);
+  return true;
+#else
+  // Emulation: same policy, enforced from a supervisor thread (approximate, ~1 ms grain).
+  const pthread_t target = pthread_self();
+  clockid_t cpu;
+  if (pthread_getcpuclockid(target, &cpu) != 0) return false;
+  auto set = [target](int prio) {
+    sched_param sp{};
+    sp.sched_priority = prio;
+    return pthread_setschedparam(target, SCHED_FIFO, &sp) == 0;
+  };
+  if (!set(p.high)) {
+    log(who, "warning: sporadic emulation needs real-time privileges; not enabled");
+    return false;
+  }
+  std::thread([p, cpu, set] {
+    sched_param sp{};
+    sp.sched_priority = p.high + 1;
+    pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+    auto cpu_ns = [cpu] {
+      timespec ts;
+      clock_gettime(cpu, &ts);
+      return static_cast<int64_t>(ts.tv_sec) * 1'000'000'000 + ts.tv_nsec;
+    };
+    bool high = true;
+    int64_t period_start = mono_ns(), used0 = cpu_ns();
+    for (;;) {
+      sleep_ns(1'000'000);
+      int64_t c = cpu_ns();
+      if (c < 0) return;
+      if (high && c - used0 >= p.budget_ns) {
+        if (!set(p.low)) return;  // target thread gone
+        high = false;
+      }
+      if (mono_ns() - period_start >= p.period_ns) {
+        period_start += p.period_ns;
+        used0 = c;
+        if (!high) {
+          if (!set(p.high)) return;
+          high = true;
+        }
+      }
+    }
+  }).detach();
+  log(who, "sporadic server (emulated): priority %d for %.0f ms every %.0f ms, otherwise %d", p.high,
+      p.budget_ns / 1e6, p.period_ns / 1e6, p.low);
+  return true;
+#endif
 }
 
 int self_priority() {

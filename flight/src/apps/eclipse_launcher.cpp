@@ -12,6 +12,8 @@
 //
 // On QNX this is the job that the system's `slm` or a boot-script supervisor would do; we
 // keep it small and explicit so its behaviour is easy to read and to test.
+#include <dirent.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -20,6 +22,7 @@
 #include <atomic>
 #include <cerrno>
 #include <csignal>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -31,6 +34,11 @@
 #include "eclipse/protocol.hpp"
 #include "eclipse/rt.hpp"
 
+#ifdef __QNXNTO__
+#include <devctl.h>
+#include <sys/procfs.h>
+#endif
+
 extern char** environ;
 
 using namespace eclipse;
@@ -41,6 +49,60 @@ constexpr const char* kWho = "launcher";
 constexpr int64_t kMs = 1'000'000;
 volatile std::sig_atomic_t g_term = 0;
 void on_term(int) { g_term = 1; }
+
+// CPU time used by a process and whether any of its threads is ready to run but not
+// running (i.e. waiting for the CPU).
+struct ProcSample {
+  bool ok = false;
+  int64_t cpu_ns = 0;
+  bool runnable = false;
+};
+
+ProcSample sample_process(pid_t pid) {
+  ProcSample s;
+#ifdef __QNXNTO__
+  char path[64];
+  std::snprintf(path, sizeof path, "/proc/%d/as", static_cast<int>(pid));
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) return s;
+  procfs_info info{};
+  if (devctl(fd, DCMD_PROC_INFO, &info, sizeof info, nullptr) == EOK) {
+    s.ok = true;
+    s.cpu_ns = static_cast<int64_t>(info.utime + info.stime);
+    procfs_status st{};
+    for (st.tid = 1; devctl(fd, DCMD_PROC_TIDSTATUS, &st, sizeof st, nullptr) == EOK; ++st.tid)
+      if (st.state == STATE_READY) s.runnable = true;
+  }
+  close(fd);
+#else
+  char path[64];
+  std::snprintf(path, sizeof path, "/proc/%d/task", static_cast<int>(pid));
+  DIR* d = opendir(path);
+  if (!d) return s;
+  s.ok = true;
+  while (dirent* e = readdir(d)) {
+    if (e->d_name[0] == '.') continue;
+    char f[400];
+    std::snprintf(f, sizeof f, "%s/%s/schedstat", path, e->d_name);
+    if (FILE* fp = std::fopen(f, "r")) {
+      long long run = 0;
+      if (std::fscanf(fp, "%lld", &run) == 1) s.cpu_ns += run;
+      std::fclose(fp);
+    }
+    std::snprintf(f, sizeof f, "%s/%s/stat", path, e->d_name);
+    if (FILE* fp = std::fopen(f, "r")) {
+      char buf[512];
+      size_t n = std::fread(buf, 1, sizeof buf - 1, fp);
+      buf[n] = 0;
+      std::fclose(fp);
+      const char* rp = std::strrchr(buf, ')');  // state follows the "(comm)" field
+      if (rp && rp[1] == ' ' && rp[2] == 'R') s.runnable = true;
+    }
+  }
+  closedir(d);
+#endif
+  return s;
+}
 
 struct Child {
   std::string name;
@@ -114,10 +176,43 @@ struct Launcher {
     if (gw->send(&s, sizeof s, &ack, sizeof ack, 100 * kMs) != 0) gw.reset();
   }
 
+  void event(EventCode code, const char* fmt, ...) __attribute__((format(printf, 3, 4))) {
+    if (!gw) gw = ipc::Connection::open(ipc::service_name(kNameGateway), 200 * kMs);
+    if (!gw) return;
+    EventIpc e{};
+    e.hdr.type = static_cast<uint16_t>(IpcType::Event);
+    e.hdr.sender_pid = static_cast<uint32_t>(getpid());
+    e.ev.code = static_cast<uint16_t>(code);
+    e.ev.source = 3;
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(e.ev.text, sizeof e.ev.text, fmt, ap);
+    va_end(ap);
+    IpcAck ack{};
+    if (gw->send(&e, sizeof e, &ack, sizeof ack, 100 * kMs) != 0) gw.reset();
+  }
+
   void restart_core(const char* why) {
     if (core.zombie > 0) {
       rt::log(kWho, "restart of eclipse_core requested (%s), previous instance still exiting", why);
       return;
+    }
+    if (core.pid > 0 && rt::mono_ns() - core.started_at >= 3000 * kMs) {
+      // Diagnose before acting: a restart cures a hang, but not starvation.
+      ProcSample a = sample_process(core.pid);
+      rt::sleep_ns(100 * kMs);
+      ProcSample b = sample_process(core.pid);
+      if (a.ok && b.ok) {
+        const double share = (b.cpu_ns - a.cpu_ns) / 1e8;  // fraction of one CPU over 100 ms
+        if (share < 0.05 && b.runnable) {
+          rt::log(kWho, "eclipse_core is STARVED (ready to run, %.0f %% CPU): restart would not help, withheld",
+                  share * 100);
+          event(EventCode::Info, "planner starved of CPU (ready, %.0f%% CPU) - restart withheld", share * 100);
+          return;
+        }
+        rt::log(kWho, "eclipse_core diagnosis: %s (%.0f %% CPU)",
+                share > 0.5 ? "HUNG in a busy loop" : "blocked / unresponsive", share * 100);
+      }
     }
     if (core.pid > 0 && rt::mono_ns() - core.started_at < 3000 * kMs) {
       // Shield cannot know that Core was just (re)started: give it time to send heartbeats.
