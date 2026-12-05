@@ -1,0 +1,111 @@
+#include "eclipse/rt.hpp"
+
+#include <errno.h>
+#include <pthread.h>
+#include <sched.h>
+#include <time.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+
+namespace eclipse::rt {
+
+bool set_self_priority(int prio, const char* who) {
+  sched_param sp{};
+  sp.sched_priority = prio;
+  int rc = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+  if (rc != 0) {
+    log(who, "warning: cannot set SCHED_FIFO priority %d (%s); continuing at default priority",
+        prio, std::strerror(rc));
+    return false;
+  }
+  return true;
+}
+
+int self_priority() {
+  int policy = 0;
+  sched_param sp{};
+  if (pthread_getschedparam(pthread_self(), &policy, &sp) != 0) return -1;
+  return sp.sched_priority;
+}
+
+int64_t mono_ns() {
+  timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return static_cast<int64_t>(ts.tv_sec) * 1'000'000'000 + ts.tv_nsec;
+}
+
+void sleep_ns(int64_t ns) {
+  if (ns <= 0) return;
+  timespec ts{static_cast<time_t>(ns / 1'000'000'000), static_cast<long>(ns % 1'000'000'000)};
+  while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {
+  }
+}
+
+void LatencyStats::add(double ms) {
+  std::lock_guard<std::mutex> g(mu_);
+  if (samples_.size() < cap_) {
+    samples_.push_back(ms);
+  } else {
+    samples_[next_] = ms;  // ring buffer: keep the most recent `cap_` samples
+    next_ = (next_ + 1) % cap_;
+  }
+  ++count_;
+  sum_ += ms;
+  max_ = std::max(max_, ms);
+  if (deadline_ms_ > 0 && ms > deadline_ms_) ++misses_;
+}
+
+void LatencyStats::set_deadline(double ms) {
+  std::lock_guard<std::mutex> g(mu_);
+  deadline_ms_ = ms;
+}
+
+void LatencyStats::reset() {
+  std::lock_guard<std::mutex> g(mu_);
+  samples_.clear();
+  next_ = 0;
+  count_ = misses_ = 0;
+  sum_ = max_ = 0;
+}
+
+static double percentile(std::vector<double>& v, double p) {
+  if (v.empty()) return 0;
+  size_t k = static_cast<size_t>(std::ceil(p * v.size())) - 1;
+  k = std::min(k, v.size() - 1);
+  std::nth_element(v.begin(), v.begin() + static_cast<long>(k), v.end());
+  return v[k];
+}
+
+LatencySummary LatencyStats::summary() const {
+  std::vector<double> v;
+  LatencySummary s{};
+  {
+    std::lock_guard<std::mutex> g(mu_);
+    v = samples_;
+    s.count = static_cast<uint32_t>(count_);
+    s.misses = static_cast<uint32_t>(misses_);
+    s.mean_ms = count_ ? sum_ / count_ : 0;
+    s.max_ms = max_;
+  }
+  s.p50_ms = percentile(v, 0.50);
+  s.p95_ms = percentile(v, 0.95);
+  s.p99_ms = percentile(v, 0.99);
+  return s;
+}
+
+void log(const char* who, const char* fmt, ...) {
+  char buf[512];
+  va_list ap;
+  va_start(ap, fmt);
+  std::vsnprintf(buf, sizeof buf, fmt, ap);
+  va_end(ap);
+  timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  std::fprintf(stderr, "[%6ld.%03ld] %-8s %s\n", static_cast<long>(ts.tv_sec), ts.tv_nsec / 1'000'000, who, buf);
+}
+
+}  // namespace eclipse::rt
