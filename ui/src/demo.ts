@@ -17,9 +17,11 @@ export class DemoFlight {
   storageMB = 0;
   planner: PlannerState = "ok";
   shieldOn = true;
-  mode: "NOMINAL" | "DEGRADED" | "SAFE" = "NOMINAL";
+  mode: "NOMINAL" | "DEGRADED" | "SAFE" | "LOST" | "REBOOT" = "NOMINAL";
   command = "IMAGE";
-  decidedBy: "planner" | "shield" = "planner";
+  decidedBy: "planner" | "shield" | "none" = "planner";
+  /** An Anomaly Lab scenario is driving the state: the built-in model only does power and thermal. */
+  scripted = false;
   decisionMs: number[] = Array.from({ length: 60 }, () => 0.8 + Math.random() * 1.5);
   late = 0;
   restarts = 0;
@@ -60,6 +62,7 @@ export class DemoFlight {
     this.battery = Math.min(1, Math.max(0.05, this.battery + ((this.solarW - this.loadW) * dtMin) / 60 / 40));
     this.tempC += ((inShadow ? -6 : 18) - this.tempC) * 0.02 * dtMin;
 
+    if (this.scripted) return;
     // planner health and Shield's reaction
     if (this.planner !== "ok") this.stepsSinceFault++;
     if (this.planner === "hung" && !this.shieldOn) {

@@ -134,6 +134,11 @@ export class Post {
     this.composer.setSize(w, h);
     this.camPass.uniforms.resolution.value.set(w * pixelRatio, h * pixelRatio);
   }
+  /** Extra bloom, for Sun glare on the cameras. */
+  setGlare(g: number): void {
+    this.bloom.strength = 0.38 + 1.6 * g;
+    this.bloom.threshold = 0.92 - 0.5 * g;
+  }
   render(time: number): void {
     this.camPass.uniforms.time.value = time;
     this.composer.render();

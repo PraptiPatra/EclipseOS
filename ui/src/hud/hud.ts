@@ -6,7 +6,12 @@ import * as THREE from "three";
 import type { World, CameraMode } from "../scene/world";
 import type { SimClock } from "../astro";
 import { STATIONS } from "../scene/layers";
-import { DemoFlight, type Fault } from "../demo";
+import { DemoFlight } from "../demo";
+import { FaultEngine } from "../faults/engine";
+import type { Effect } from "../faults/scenarios";
+import { AlertLayer } from "./alert";
+import { LabView, catalogHtml, traceHtml, stripHtml } from "./lab";
+import { QnxView, qnxHtml } from "./qnx";
 import { Payload, markReceived, type Scene } from "../imagery/payload";
 import { Feed } from "../imagery/feed";
 import { Viewer } from "../imagery/viewer";
@@ -41,6 +46,17 @@ export class Hud {
   private dl: HTMLCanvasElement;
   private seeded = false;
   private showLabels = true;
+  readonly engine = new FaultEngine();
+  private alert = new AlertLayer();
+  private lab!: LabView;
+  private qnx!: QnxView;
+  private view: "flight" | "lab" | "qnx" = "flight";
+  private prot = true;
+  private lastNow = 0;
+  private msAcc = 0;
+  /** ?labrate=3 plays scenarios faster (for recording and tests). */
+  private labRate = Number(new URLSearchParams(location.search).get("labrate") ?? 1) || 1;
+  private before: { speed: number; cam: CameraMode; battery: number; tempC: number } | null = null;
   private q = <T extends HTMLElement = HTMLElement>(s: string) => this.root.querySelector(s) as T;
 
   constructor(private world: World, private clock: SimClock, root: HTMLElement) {
@@ -60,6 +76,14 @@ export class Hud {
       sat: this.mk(`<i></i><b>ECLIPSE-1</b><small></small>`, "lbl lbl-sat"),
       iss: this.mk(`<i></i><b>ISS</b>`, "lbl lbl-iss"),
       stations: STATIONS.map((s) => this.mk(`<i></i><b>${s.name.toUpperCase()}</b>`, "lbl lbl-gs")),
+    };
+    this.lab = new LabView(this.engine, root);
+    this.qnx = new QnxView(root);
+    this.engine.onStep = (st) => this.flight.log(this.met(), st.text, st.kind === "fail" || st.kind === "fault" ? "warn" : st.kind === "recover" ? "good" : "info");
+    this.engine.onDone = () => {
+      const o = this.engine.outcome!;
+      this.alert.outcome(o.status, o.headline, o.status === "RECOVERED" ? "good" : o.status === "MISSION LOSS" ? "bad" : "warn");
+      this.alert.slowmo(null);
     };
     this.bind();
     this.flight.log(0, "acquisition of signal, telemetry nominal", "good");
@@ -83,10 +107,14 @@ export class Hud {
     return `
     <header class="bar">
       <div class="brand"><span class="logo"></span><div><b>ECLIPSE<em>OS</em></b><small>MISSION CONTROL · ECLIPSE-1</small></div></div>
+      <nav class="views" aria-label="Screens">
+        <button data-view="flight" aria-pressed="true">FLIGHT</button>
+        <button data-view="lab" aria-pressed="false"><i class="vdot"></i>ANOMALY LAB</button>
+        <button data-view="qnx" aria-pressed="false">QNX INSIDE</button>
+      </nav>
       <div class="clock">
-        <div><small>UTC</small><b id="utc">--</b><span id="date">--</span></div>
+        <div title="" id="utcBox"><small>UTC</small><b id="utc">--</b></div>
         <div><small>MET</small><b id="met">--</b></div>
-        <div><small>ORBIT</small><b id="orbit">--</b></div>
       </div>
       <div class="status" id="status"></div>
       <div class="warp" role="group" aria-label="Time warp">
@@ -94,10 +122,11 @@ export class Hud {
         <button data-speed="1">1×</button><button data-speed="10">10×</button>
         <button data-speed="60">60×</button><button data-speed="300">300×</button>
       </div>
+      <button class="mute" id="mute" aria-pressed="false" title="Alarm sound on/off">♪</button>
     </header>
 
     <aside class="col left">
-      <section class="panel">
+      <section class="panel" data-only="flight">
         <h2>VEHICLE STATE <span class="src">REAL GEOMETRY</span></h2>
         <div class="kv4">
           <div><small>LAT</small><b id="lat">--</b></div><div><small>LON</small><b id="lon">--</b></div>
@@ -107,22 +136,23 @@ export class Hud {
         <div class="sunrow"><span class="dot" id="sunDot"></span><b id="sunState">--</b><span id="sunNext">--</span></div>
         <div class="kv3">
           <div><small>BETA</small><b id="beta">--</b></div>
-          <div><small>INCL</small><b>${(this.world.orbit.incl / D2R).toFixed(2)}°</b></div>
+          <div><small>ORBIT</small><b id="orbit">--</b></div>
           <div><small>PERIOD</small><b>${(this.world.orbit.periodS / 60).toFixed(1)} m</b></div>
         </div>
       </section>
 
-      <section class="panel">
+      <section class="panel" data-only="flight">
         <nav class="stabs" role="group" aria-label="Subsystem">${subtabs}</nav>
         <div id="subBody" class="subbody"></div>
       </section>
 
-      <section class="panel shield" id="shield">
+      <section class="panel shield" id="shield" data-only="flight">
         <h2>ECLIPSE SHIELD <span class="src">DEMO</span>
           <label class="switch"><input type="checkbox" id="shieldOn" checked><span></span></label>
         </h2>
         <div class="sstate" id="sstate">--</div>
         <div class="swhy" id="swhy">--</div>
+        <button class="cta" data-goto="lab"><span>SIMULATE A FAILURE</span><small>10 scenarios · Anomaly Lab →</small></button>
         <svg class="spark" viewBox="0 0 260 46" preserveAspectRatio="none" role="img" aria-label="Decision time of the last 60 control steps">
           <line x1="0" y1="6.6" x2="260" y2="6.6" class="deadline"></line>
           <polyline id="spark" points=""></polyline>
@@ -132,16 +162,12 @@ export class Hud {
           <div><small>LATE</small><b id="late">0</b></div>
           <div><small>RESTARTS</small><b id="rst">0</b></div>
         </div>
-        <div class="faults">
-          <button data-fault="crash">CRASH</button>
-          <button data-fault="hang">HANG</button>
-          <button data-fault="overload" aria-pressed="false">OVERLOAD</button>
-        </div>
       </section>
+      ${catalogHtml(this.engine)}
     </aside>
 
     <aside class="col right">
-      <section class="panel">
+      <section class="panel" data-only="flight">
         <h2>PAYLOAD · LIVE NADIR <span class="src">REAL IMAGERY</span></h2>
         <div id="feedSlot" class="feedslot"></div>
         <div class="feedbar">
@@ -151,7 +177,7 @@ export class Hud {
         </div>
       </section>
 
-      <section class="panel">
+      <section class="panel" data-only="flight">
         <h2>DOWNLINK <span id="dlState" class="src">NO CONTACT</span></h2>
         <div class="dlrow">
           <canvas id="dlCanvas" width="192" height="192"></canvas>
@@ -169,15 +195,16 @@ export class Hud {
         <div class="nextpass" id="nextPass">--</div>
       </section>
 
-      <section class="panel grow">
+      <section class="panel grow" data-only="flight">
         <h2>GROUND ARCHIVE <span id="archCount" class="src">0</span></h2>
         <div class="archive" id="archive"><p class="empty">Scenes appear here once they are downlinked to a ground station.</p></div>
       </section>
+      ${traceHtml()}
     </aside>
 
     <footer class="dock">
-      <div id="mapSlot" class="mapslot"></div>
-      <div class="dockmid">
+      <div id="mapSlot" class="mapslot" data-only="flight"></div>
+      <div class="dockmid" data-only="flight">
         <div id="tlSlot" class="tlslot"></div>
         <div class="dockrow">
           <div class="seg" role="group" aria-label="Camera">${cams.map(([m, l], i) => `<button data-cam="${m}" title="Key ${i + 1}">${l}</button>`).join("")}</div>
@@ -185,8 +212,10 @@ export class Hud {
           <span class="credit">Imagery: Sentinel-2 cloudless by EOX (Copernicus) · NASA GIBS, Blue Marble, Black Marble · NASA SVS stars · CelesTrak TLEs</span>
         </div>
       </div>
+      ${stripHtml()}
       <div class="events" id="events" aria-live="polite"></div>
-    </footer>`;
+    </footer>
+    ${qnxHtml()}`;
   }
 
   private bind(): void {
@@ -204,10 +233,29 @@ export class Hud {
       this.flight.shieldOn = (e.target as HTMLInputElement).checked;
       this.flight.log(this.met(), this.flight.shieldOn ? "Shield enabled" : "Shield DISABLED (ablation)", this.flight.shieldOn ? "good" : "warn");
     });
-    this.root.querySelectorAll<HTMLButtonElement>("[data-fault]").forEach((b) => b.addEventListener("click", () => {
-      this.flight.inject(b.dataset.fault as Fault, this.met());
-      if (b.dataset.fault === "overload") b.setAttribute("aria-pressed", String(this.flight.overload));
-    }));
+    this.root.addEventListener("click", (e) => {
+      const t = e.target as HTMLElement;
+      const v = t.closest<HTMLElement>("[data-view]");
+      if (v) this.setView(v.dataset.view as "flight" | "lab" | "qnx");
+      const go = t.closest<HTMLElement>("[data-goto]");
+      if (go) this.setView(go.dataset.goto as "lab");
+      const f = t.closest<HTMLElement>("[data-fault]");
+      if (f) this.startFault(f.dataset.fault!, this.prot);
+      const tr = t.closest<HTMLElement>("[data-try]");
+      if (tr) { this.setView("lab"); this.startFault(tr.dataset.try!, true); }
+      const pr = t.closest<HTMLElement>("[data-prot]");
+      if (pr) this.setProt(pr.dataset.prot === "1");
+      const act = t.closest<HTMLElement>("[data-act]")?.dataset.act;
+      const cur = this.engine.active?.id;
+      if (act === "reset") this.resetFault();
+      if (act === "again" && cur) this.startFault(cur, this.engine.protectedMode);
+      if (act === "compare" && cur) { this.setProt(!this.engine.protectedMode); this.startFault(cur, this.prot); }
+    });
+    this.q("#mute").addEventListener("click", () => {
+      this.alert.muted = !this.alert.muted;
+      this.q("#mute").setAttribute("aria-pressed", String(this.alert.muted));
+      this.q("#mute").textContent = this.alert.muted ? "♪̸" : "♪";
+    });
     this.q<HTMLInputElement>("#autoTask").addEventListener("change", (e) => (this.autoTask = (e.target as HTMLInputElement).checked));
     this.q("#capture").addEventListener("click", () => this.capture("operator request"));
     this.q("#archive").addEventListener("click", (e) => {
@@ -222,9 +270,97 @@ export class Hud {
       const cams: CameraMode[] = ["earth", "track", "cinematic", "chase"];
       if (e.key >= "1" && e.key <= "4") this.setCam(cams[Number(e.key) - 1]);
       if (e.key === "c") this.capture("operator request");
+      if (e.key === "Escape" && this.engine.active) this.resetFault();
     });
     this.setSpeed(this.clock.speed);
     this.setCam(this.world.mode);
+    const v = new URLSearchParams(location.search).get("view");
+    this.setView(v === "lab" || v === "qnx" ? v : "flight");
+  }
+
+  setView(v: "flight" | "lab" | "qnx"): void {
+    this.view = v;
+    this.root.dataset.view = v;
+    this.root.querySelectorAll<HTMLElement>("nav.views [data-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === v)));
+    // the camera feed moves into the lab, where some failures show up on it
+    (v === "lab" ? this.q("#labFeedSlot") : this.q("#feedSlot")).appendChild(this.feed.el);
+    document.body.dataset.view = v;
+  }
+
+  private setProt(p: boolean): void {
+    this.prot = p;
+    this.root.querySelectorAll<HTMLElement>("[data-prot]").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.prot === "1") === p)));
+  }
+
+  /** Inject an anomaly: slow time down, frame the satellite, let the engine drive the state. */
+  startFault(id: string, prot: boolean): void {
+    if (this.engine.active) this.restoreBefore(false);
+    const f = this.flight;
+    this.before = { speed: this.clock.paused ? 0 : this.clock.speed, cam: this.world.mode, battery: f.battery, tempC: f.tempC };
+    this.engine.start(id, prot);
+    const sc = this.engine.active!;
+    f.scripted = true;
+    f.shieldOn = prot;
+    this.q<HTMLInputElement>("#shieldOn").checked = prot;
+    this.setSpeed(2);
+    if (sc.cam !== "keep") this.setCam(sc.cam);
+    this.alert.outcome(null);
+    this.alert.slowmo(sc.slowmo ?? null);
+    this.root.querySelectorAll<HTMLElement>("[data-fault]").forEach((b) => b.classList.toggle("on", b.dataset.fault === id));
+    f.log(this.met(), `ANOMALY LAB: ${sc.title} (${prot ? "QNX + Shield" : "unprotected"})`, "warn");
+  }
+
+  private restoreBefore(full: boolean): void {
+    const f = this.flight, b = this.before;
+    f.scripted = false;
+    f.planner = "ok"; f.decidedBy = "planner"; f.mode = "NOMINAL"; f.command = "IMAGE"; f.late = 0;
+    f.shieldOn = true;
+    this.q<HTMLInputElement>("#shieldOn").checked = true;
+    if (b) { f.battery = b.battery; f.tempC = b.tempC; }
+    if (full && b) { this.setSpeed(b.speed); }
+  }
+
+  resetFault(): void {
+    if (!this.engine.active) return;
+    this.restoreBefore(true);
+    this.engine.reset();
+    this.before = null;
+    this.alert.set(0);
+    this.alert.slowmo(null);
+    this.alert.outcome(null);
+    Object.assign(this.world.fx, { attErrDeg: 0, jitterDeg: 0, wingDamage: 0, heat: 0, flash: 0, glare: 0, link: "ok" });
+    this.root.querySelectorAll<HTMLElement>("[data-fault]").forEach((b) => b.classList.remove("on"));
+    this.flight.log(this.met(), "anomaly cleared, systems nominal", "good");
+  }
+
+  /** Apply the running scenario to the satellite, the power model and the screen. */
+  private applyFault(dtReal: number, inShadow: boolean): Effect | null {
+    const eng = this.engine;
+    if (!eng.active) return null;
+    eng.tick(dtReal * this.labRate);
+    const e = eng.effect, f = this.flight, b = this.before!;
+    const fx = this.world.fx;
+    fx.attErrDeg = e.attErr ?? 0; fx.jitterDeg = e.jitter ?? 0; fx.wingDamage = e.wingDamage ?? 0;
+    fx.heat = e.heat ?? 0; fx.flash = e.flash ?? 0; fx.glare = e.glare ?? 0; fx.link = e.link ?? "ok";
+    // a lost satellite has no attitude control: it drifts into a slow tumble
+    if (eng.done && eng.outcome?.status === "MISSION LOSS") fx.attErrDeg += (eng.t - eng.duration) * 9;
+    if (e.battery !== undefined) f.battery = Math.max(0.01, Math.min(1, b.battery + e.battery));
+    f.solarW = inShadow ? 0 : 31.5 * (e.solarScale ?? 1);
+    if (e.loadW !== undefined) f.loadW = e.loadW;
+    if (e.tempC !== undefined) f.tempC = e.tempC;
+    f.planner = e.planner ?? "ok";
+    f.decidedBy = e.decidedBy ?? "planner";
+    if (e.command) f.command = e.command;
+    if (e.mode) f.mode = e.mode;
+    f.late = e.late ?? 0;
+    this.msAcc += dtReal;
+    if (this.msAcc > 0.25) {
+      this.msAcc = 0;
+      f.decisionMs.push(e.decisionMs === null ? 165 : e.decisionMs ?? 1.5);
+      if (f.decisionMs.length > 60) f.decisionMs.shift();
+    }
+    this.alert.set(e.alert, e.banner);
+    return e;
   }
 
   setSpeed(s: number): void {
@@ -313,6 +449,10 @@ export class Hud {
     const sunElev = this.sunElevAtNadir();
 
     if (!this.seeded && performance.now() > 2500) this.seedArchive();
+    const dtReal = this.lastNow ? Math.min(0.1, (nowMs - this.lastNow) / 1000) : 0;
+    this.lastNow = nowMs;
+    const fe = this.applyFault(dtReal, inShadow);
+    if (!fe) this.alert.set(0);
 
     // flight model, one control step per mission minute
     const m = Math.floor(metMin);
@@ -324,7 +464,7 @@ export class Hud {
     // imaging: the planner asks for IMAGE; the payload takes a scene over sunlit land every 5 min
     const imaging = f.command === "IMAGE" && sunElev > 8 && this.payload.isLand(s.lat, s.lon);
     if (this.autoTask && imaging && !this.payload.processing && simMs - this.lastCapture > 5 * 60_000) this.capture("planner: daylight over land");
-    this.payload.step(date, dtSim, s.bestContact ? { name: s.bestContact.name, elevation: s.bestContact.elevation, rangeKm: s.bestContact.rangeKm } : null, f.command === "DOWNLINK");
+    this.payload.step(date, dtSim, s.bestContact && fe?.link !== "lost" ? { name: s.bestContact.name, elevation: s.bestContact.elevation, rangeKm: s.bestContact.rangeKm } : null, f.command === "DOWNLINK");
 
     if (Math.abs(simMs - this.fcAt) > 5 * 60_000) {
       this.fcAt = simMs;
@@ -334,7 +474,7 @@ export class Hud {
     // header
     const iso = date.toISOString();
     this.text("#utc", iso.slice(11, 19));
-    this.text("#date", iso.slice(0, 10));
+    this.q("#utcBox").title = iso.slice(0, 10);
     this.text("#met", hms(this.clock.met));
     this.text("#orbit", String(s.orbitNumber));
     const link = this.payload.link;
@@ -342,7 +482,7 @@ export class Hud {
       this.pill("LINK", s.bestContact ? (link.active ? "ok" : "info") : "off", s.bestContact ? s.bestContact.id : "LOS"),
       this.pill("PWR", f.battery < 0.3 ? "warn" : "ok", `${Math.round(f.battery * 100)}%`),
       this.pill("SHIELD", !f.shieldOn ? "warn" : f.decidedBy === "shield" ? "alert" : "ok", !f.shieldOn ? "OFF" : f.decidedBy === "shield" ? "ACTING" : "ARMED"),
-      this.pill("MODE", f.mode === "NOMINAL" ? "ok" : "warn", f.mode),
+      this.pill("MODE", f.mode === "NOMINAL" ? "ok" : f.mode === "LOST" || f.mode === "REBOOT" ? "alert" : "warn", f.mode),
     ].join("");
 
     // vehicle
@@ -356,11 +496,24 @@ export class Hud {
     this.text("#sunNext", `${inShadow ? "sunrise" : "eclipse"} in ${s.minutesToShadow.toFixed(1)} min`);
     this.q("#sunDot").className = `dot ${inShadow ? "dark" : "sun"}`;
 
-    this.renderSub(dtSim);
+    this.renderSub(dtSim, fe);
     this.renderShield();
 
     // payload feed
-    this.feed.update({ lat: s.lat, lon: s.lon, heading: this.heading(), sunElev, speed: this.clock.paused ? 1 : this.clock.speed, imaging: this.payload.processing, t: date, altKm: s.altKm }, nowMs);
+    this.feed.update({ lat: s.lat, lon: s.lon, heading: this.heading(), sunElev, speed: this.clock.paused ? 1 : this.clock.speed, imaging: this.payload.processing, t: date, altKm: s.altKm, noise: fe?.feedNoise ?? 0 }, nowMs);
+    this.text("#labFeedSrc", (fe?.feedNoise ?? 0) > 0.5 ? "NO SIGNAL" : "LIVE");
+
+    // anomaly lab and QNX views
+    const cpuBase = 20 + Math.random() * 4;
+    this.lab.sample(dtReal, {
+      battery: f.battery,
+      att: fe?.attErr !== undefined ? fe.attErr + Math.abs((Math.random() - 0.5) * (fe.jitter ?? 0)) : 0.01 + Math.random() * 0.006,
+      cpu: fe?.cpu ?? cpuBase,
+      ms: fe ? (fe.decisionMs === undefined ? 1.5 + Math.random() : fe.decisionMs) : 1.2 + Math.random() * 1.2,
+    });
+    if (this.view === "lab") this.lab.render();
+    if (this.view === "qnx") this.qnx.update(fe, nowMs);
+    this.q(".vdot").className = `vdot ${fe && fe.alert ? `l${fe.alert}` : ""}`;
     this.text("#feedSrc", sunElev < -6 ? "VIIRS night · NASA" : "Sentinel-2 · EOX");
 
     this.renderDownlink();
@@ -380,7 +533,7 @@ export class Hud {
     return `<span class="pill ${cls}"><small>${k}</small>${v}</span>`;
   }
 
-  private renderSub(dtSim: number): void {
+  private renderSub(dtSim: number, fe: Effect | null): void {
     const f = this.flight, s = this.world.state, L = this.payload.link;
     const t = this.clock.ms / 1000;
     let html = "";
@@ -398,14 +551,16 @@ export class Hud {
           <div><small>STORAGE</small><b>${(this.payload.storedMB / 1000).toFixed(2)} GB</b></div>
         </div>`;
     } else if (this.sub === "ADCS") {
-      const err = 0.008 + 0.004 * Math.abs(Math.sin(t * 0.37)) + (this.flight.overload ? 0.01 : 0);
-      const rw = [1, 2, 3, 4].map((k) => Math.round(1800 + 900 * Math.sin(t * 0.004 * k + k)));
+      const err = fe?.attErr ?? 0.008 + 0.004 * Math.abs(Math.sin(t * 0.37));
+      const id = this.engine.active?.id;
+      const rw = [1, 2, 3, 4].map((k) => (id === "wheel" && k === 3 ? 0 : Math.round(1800 + 900 * Math.sin(t * 0.004 * k + k))));
+      const mode = fe?.mode === "SAFE" && id === "wheel" ? "DETUMBLE" : (fe?.attErr ?? 0) > 20 ? "TUMBLING" : "NADIR";
       html = `
-        <div class="bigrow"><b class="big sm">NADIR</b><span>POINTING · SUN-TRACKING ARRAYS</span></div>
+        <div class="bigrow"><b class="big sm ${mode !== "NADIR" ? "neg" : ""}">${mode}</b><span>POINTING · SUN-TRACKING ARRAYS</span></div>
         <div class="kv3">
-          <div><small>ERROR</small><b>${err.toFixed(3)}°</b></div>
-          <div><small>RATE</small><b>${(0.0632).toFixed(4)}°/s</b></div>
-          <div><small>STAR TRK</small><b>2/2 LOCK</b></div>
+          <div><small>ERROR</small><b class="${err > 1 ? "neg" : ""}">${err < 10 ? err.toFixed(3) : err.toFixed(0)}°</b></div>
+          <div><small>RATE</small><b>${(fe?.attRate ?? 0.0632).toFixed(4)}°/s</b></div>
+          <div><small>STAR TRK</small><b class="${id === "startracker" ? "neg" : ""}">${id === "startracker" ? "STR-2 ONLY" : "2/2 LOCK"}</b></div>
           ${rw.map((r, i) => `<div><small>RW${i + 1}</small><b>${r} rpm</b></div>`).join("")}
           <div><small>MTQ</small><b>DESAT</b></div>
           <div><small>GPS</small><b>3D FIX</b></div>
@@ -439,11 +594,23 @@ export class Hud {
         [8240, "planner", "20", "RR", hung ? 98 : down ? 0 : f.overload ? 3 + Math.random() * 2 : 9 + Math.random() * 4, hung ? "RUNNING ⚠" : down ? (f.planner === "crashed" ? "DEAD" : "SPAWN") : "RECEIVE"],
         [8301, "devfs /dev/eclipse", "10", "RR", 0.1, "RECEIVE"],
       ];
-      if (f.overload) for (let k = 0; k < 4; k++) rows.push([9000 + k, "load (injected)", "30", "FIFO", 95 + Math.random() * 4, "RUNNING"]);
+      if (f.overload || fe?.procs?.load === "hog") for (let k = 0; k < 4; k++) rows.push([9000 + k, "load (injected)", "30", "FIFO", 95 + Math.random() * 4, "RUNNING"]);
+      if (fe?.procs) {
+        // the running scenario overrides the process states
+        const map: Record<string, string> = { eclipse_shield: "shield", "io-sock": "iosock", eclipse_gateway: "gateway", eclipse_core: "core", planner: "planner" };
+        const lbl: Record<string, string> = { hog: "RUNNING ⚠", hung: "BLOCKED ⚠", dead: "DEAD", spawn: "SPAWN", boost: "PRIO↑50", flood: "FLOOD ⚠", off: "DOWN", ok: "" };
+        for (const r of rows) {
+          const st = fe.procs[map[r[1]] as keyof typeof fe.procs];
+          if (st && st !== "ok") r[5] = lbl[st];
+        }
+        if (fe.procs.imager) rows.push([8350, "imager driver", "21", "RR", 0.8, fe.procs.imager === "ok" ? "RECEIVE" : lbl[fe.procs.imager]]);
+        if (fe.procs.logger && fe.procs.logger !== "off") rows.push([8400, "logger", "10", "RR", 31, lbl[fe.procs.logger] || "RECEIVE"]);
+        if (fe.procs.core === "off") for (const r of rows) r[5] = "DOWN";
+      }
       html = `
         <div class="bigrow"><b class="big sm">QNX 8.0</b><span>NEUTRINO RTOS · 4 CPU · pidin</span></div>
         <table class="ptab"><thead><tr><th>PID</th><th>NAME</th><th>PRI</th><th>CPU</th><th>STATE</th></tr></thead><tbody>
-        ${rows.map(([pid, n, pr, pol, cpu, st]) => `<tr class="${st.includes("⚠") || st === "DEAD" ? "bad" : n.startsWith("load") ? "warn" : ""}"><td>${pid}</td><td>${n}</td><td>${pr}${pol !== "—" ? pol[0].toLowerCase() : ""}</td><td>${cpu.toFixed(1)}%</td><td>${st}</td></tr>`).join("")}
+        ${rows.map(([pid, n, pr, pol, cpu, st]) => `<tr class="${st.includes("⚠") || st === "DEAD" || st === "DOWN" ? "bad" : n.startsWith("load") ? "warn" : ""}"><td>${pid}</td><td>${n}</td><td>${pr}${pol !== "—" ? pol[0].toLowerCase() : ""}</td><td>${cpu.toFixed(1)}%</td><td>${st}</td></tr>`).join("")}
         </tbody></table>`;
     }
     const body = this.q("#subBody");
@@ -456,7 +623,12 @@ export class Hud {
     this.q("#shield").classList.toggle("alert", alert);
     this.q("#shield").classList.toggle("off", !f.shieldOn);
     let st: string, why: string;
-    if (f.planner === "ok") {
+    if (this.engine.active) {
+      const e = this.engine.effect;
+      const lastStep = this.engine.shown[this.engine.shown.length - 1];
+      st = f.mode === "LOST" ? "MISSION LOST" : f.mode === "REBOOT" ? "COMPUTER REBOOTING" : f.decidedBy === "shield" ? "SHIELD IN CONTROL" : f.decidedBy === "none" ? "NO SAFETY NET" : e.alert ? "ANOMALY IN PROGRESS" : "PLANNER IN CONTROL";
+      why = lastStep?.text ?? "";
+    } else if (f.planner === "ok") {
       st = f.overload ? "PLANNER LATE-SAFE" : "PLANNER IN CONTROL";
       why = f.overload ? `CPU overload: planner decisions up to ${f.worstMs.toFixed(0)} ms, still inside 150 ms` : `planner commands ${f.command}; Shield checking every step`;
     } else if (!f.shieldOn) {
