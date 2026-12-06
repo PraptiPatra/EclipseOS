@@ -21,11 +21,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <thread>
 #include <vector>
 
+#include "eclipse/devfs.hpp"
 #include "eclipse/ipc.hpp"
 #include "eclipse/protocol.hpp"
 #include "eclipse/rt.hpp"
@@ -75,6 +77,42 @@ struct Gateway {
   double last_hb_age = 0;
   uint8_t last_planner_alive = 1;
   uint32_t cmds_since_runtime = 0;
+
+  // for /dev/eclipse (QNX resource manager)
+  CmdMsg last_cmd{};
+  bool have_cmd = false;
+  std::deque<EventMsg> events;
+
+  devfs::View view() {
+    std::lock_guard<std::mutex> g(mu);
+    devfs::View v;
+    v.have_cmd = have_cmd;
+    v.have_meas = have_meas;
+    v.mission_id = snap.mission_id;
+    v.cmd = last_cmd;
+    v.meas = snap.meas;
+    v.status = status;
+    v.on_qnx = ipc::native_qnx();
+    v.prio_gateway = rt::self_priority();
+    v.shield = shield_stats.summary();
+    v.plan = plan_stats.summary();
+    v.events = events;
+    return v;
+  }
+
+  // Forward a flight-software fault (from the twin's Fault Lab or from /dev/eclipse/fault).
+  void inject(FlightFault kind, double magnitude) {
+    std::lock_guard<std::mutex> g(mu);
+    switch (kind) {
+      case FlightFault::PlannerCrash: pulse(core, kNameCore, kPulseInjectCrash, 0); break;
+      case FlightFault::PlannerHang: pulse(core, kNameCore, kPulseInjectHang, 0); break;
+      case FlightFault::CpuOverload:
+        pulse(launcher, kNameLauncher, kPulseOverloadOn, static_cast<int32_t>(magnitude > 0 ? magnitude : 4));
+        break;
+      case FlightFault::ClearOverload: pulse(launcher, kNameLauncher, kPulseOverloadOff, 0); break;
+    }
+    rt::log(kWho, "fault injection %u forwarded", static_cast<unsigned>(kind));
+  }
 
   void send_frame(FrameType type, const void* payload, uint32_t len) {
     std::lock_guard<std::mutex> g(tx_mu);
@@ -142,6 +180,8 @@ struct Gateway {
         shield_stats.reset();
         e2e_stats.reset();
         hb_stats.reset();
+        have_cmd = false;
+        events.clear();
         rt::log(kWho, "new mission #%u", snap.mission_id);
         break;
       }
@@ -160,16 +200,7 @@ struct Gateway {
         if (p.size() != sizeof(FaultMsg)) break;
         FaultMsg f;
         std::memcpy(&f, p.data(), sizeof f);
-        std::lock_guard<std::mutex> g(mu);
-        switch (static_cast<FlightFault>(f.kind)) {
-          case FlightFault::PlannerCrash: pulse(core, kNameCore, kPulseInjectCrash, 0); break;
-          case FlightFault::PlannerHang: pulse(core, kNameCore, kPulseInjectHang, 0); break;
-          case FlightFault::CpuOverload:
-            pulse(launcher, kNameLauncher, kPulseOverloadOn, static_cast<int32_t>(f.magnitude > 0 ? f.magnitude : 4));
-            break;
-          case FlightFault::ClearOverload: pulse(launcher, kNameLauncher, kPulseOverloadOff, 0); break;
-        }
-        rt::log(kWho, "fault injection %u forwarded", f.kind);
+        inject(static_cast<FlightFault>(f.kind), f.magnitude);
         break;
       }
       default:
@@ -278,6 +309,8 @@ struct Gateway {
             snap.last_task_id = c.task_id;
             last_hb_age = c.heartbeat_age_ms;
             last_planner_alive = c.planner_alive;
+            last_cmd = c;
+            have_cmd = true;
           }
           if (c.proposed_action != 255) plan_stats.add(c.plan.compute_ms);
           shield_stats.add(c.shield_latency_ms);
@@ -290,10 +323,14 @@ struct Gateway {
           }
           break;
         }
-        case IpcType::Event:
+        case IpcType::Event: {
           ch->reply(r.handle, &ack, sizeof ack);
           send_frame(FrameType::Event, &buf.ev.ev, sizeof(EventMsg));
+          std::lock_guard<std::mutex> g(mu);
+          events.push_back(buf.ev.ev);
+          if (events.size() > devfs::kMaxEvents) events.pop_front();
           break;
+        }
         case IpcType::Status: {
           ch->reply(r.handle, &ack, sizeof ack);
           std::lock_guard<std::mutex> g(mu);
@@ -328,6 +365,13 @@ int main(int argc, char** argv) {
   gw.snap.mission_id = 1;
   rt::log(kWho, "ready (pid %d, priority %d, native QNX IPC: %s)", getpid(), rt::self_priority(),
           ipc::native_qnx() ? "yes" : "no");
+  // /dev/eclipse (or /dev/eclipse_<instance> when several stacks share a machine)
+  {
+    const char* inst = std::getenv("ECLIPSE_INSTANCE");
+    std::string root = std::string("/dev/eclipse") + (inst && *inst ? std::string("_") + inst : "");
+    devfs::serve(root, [&gw] { return gw.view(); },
+                 [&gw](const devfs::FaultRequest& f) { gw.inject(f.kind, f.magnitude); });
+  }
   std::thread ipc_thread([&] {
     rt::set_self_priority(prio, kWho);
     gw.ipc_loop();

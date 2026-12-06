@@ -14,6 +14,7 @@
 #   qnx/eclipse.sh timing            run the deadline benchmark on the target
 #   qnx/eclipse.sh timing-guard20    rebuild, then re-run the overload conditions (20 ms guard)
 #   qnx/eclipse.sh trace [secs]      record a kernel event trace during a mission
+#   qnx/eclipse.sh devfs             live demo of /dev/eclipse (status, events, fault injection)
 #   qnx/eclipse.sh vm-start          boot the existing target again (no rebuild)
 #   qnx/eclipse.sh vm-stop           shut the target down
 #
@@ -126,7 +127,7 @@ cmd_deploy() {
 kill_leftovers() {
   # A test or stack left running (e.g. after Ctrl+C) still owns its QNX service names and
   # would make the next run fail; clear everything EclipseOS first.
-  on_target "for n in test_ipc test_shield test_planner test_shield_process test_core_process \
+  on_target "for n in test_ipc test_shield test_planner test_devfs test_shield_process test_core_process \
              eclipse_launcher eclipse_core eclipse_shield eclipse_gateway eclipse_load; do \
              slay -f -Q -s KILL \$n 2>/dev/null; done; \
              rm -f /var/dumps/*.core /tmp/*.core /data/home/root/*.core \$HOME/*.core; true"
@@ -156,7 +157,7 @@ cmd_test() {
   say "running the flight tests on the QNX target"
   kill_leftovers
   local t args rc failed=0
-  for t in test_ipc test_shield test_planner test_shield_process test_core_process; do
+  for t in test_ipc test_shield test_planner test_devfs test_shield_process test_core_process; do
     case "$t" in
       test_shield_process) args="./eclipse_shield" ;;
       test_core_process) args="./eclipse_core ./eclipse_shield" ;;
@@ -273,6 +274,32 @@ cmd_trace() {
   "$PY" "$REPO/qnx/trace_summary.py" "$out/eclipse_trace.txt" || true
 }
 
+cmd_devfs() {
+  # Live demo of the /dev/eclipse resource manager during a (slowed-down) mission.
+  local ip; ip=$(target_ip)
+  cmd_start >/dev/null
+  say "flying a slowed-down mission in the background"
+  (cd "$REPO/ground" && "$PY" -m eclipse_link.fly --host "$ip" --port 7700 --scenario nominal \
+       --controller predictive --seeds 1 --pace-ms 250 > /tmp/eclipse_devfs_fly.log 2>&1) &
+  local fly=$!
+  sleep 12
+  say "ls -l /dev/eclipse   (files served by the gateway process)"
+  on_target "ls -l /dev/eclipse/"
+  say "cat /dev/eclipse/status"
+  on_target "cat /dev/eclipse/status"
+  say "echo hang > /dev/eclipse/fault   (inject a planner hang from the QNX shell)"
+  on_target "echo hang > /dev/eclipse/fault"
+  sleep 4
+  say "cat /dev/eclipse/status   (Shield has taken over)"
+  on_target "cat /dev/eclipse/status"
+  say "cat /dev/eclipse/events"
+  on_target "cat /dev/eclipse/events | tail -n 8"
+  say "echo nonsense > /dev/eclipse/fault   (refused: EINVAL)"
+  on_target "echo nonsense > /dev/eclipse/fault" || true
+  kill "$fly" 2>/dev/null || true
+  cmd_stop >/dev/null
+}
+
 cmd_vm_stop() { sdp_env; (cd "$VM_DIR" && mkqnximage --stop); rm -f "$VM_DIR/target_ip"; say "target stopped"; }
 
 case "${1:-}" in
@@ -291,7 +318,8 @@ case "${1:-}" in
   timing-guard20) shift; cmd_build; vm_running || boot_vm; cmd_deploy; TIMING_OUT=qnx_guard20 TIMING_CONDITIONS=overload,overload_ns \
                   TIMING_LABEL="guard 20 ms" cmd_timing "$@" ;;
   vm-stop) cmd_vm_stop ;;
+  devfs) cmd_devfs ;;
   all) cmd_build; cmd_vm; cmd_deploy; cmd_test; cmd_info ;;
   check) cmd_build; vm_running || boot_vm; cmd_deploy; cmd_test; cmd_info ;;
-  *) sed -n '2,22p' "$0"; exit 1 ;;
+  *) sed -n '2,23p' "$0"; exit 1 ;;
 esac
