@@ -53,10 +53,11 @@ class ThermalConfig:
     model: Literal["lumped", "multinode"] = "lumped"
     mass_kg: float = 10.0
     specific_heat: float = 600.0         # J/(kg K), effective
-    radiator_area_m2: float = 0.08       # effective radiating area
+    radiator_area_m2: float = 0.12       # effective radiating area (all external faces)
     emissivity: float = 0.80
-    absorptivity: float = 0.25           # solar absorptance of exterior (white paint + panels)
-    projected_area_m2: float = 0.03      # area seen by the Sun / Earth (average)
+    absorptivity: float = 0.60           # average solar absorptance (solar cells + paint)
+    sun_area_m2: float = 0.06            # area facing the Sun (mostly the solar panels)
+    earth_area_m2: float = 0.06          # area facing Earth (receives albedo + Earth IR)
     initial_temp_c: float = 20.0
     min_temp_c: float = 0.0              # operating limits (whole-spacecraft / battery)
     max_temp_c: float = 45.0
@@ -84,7 +85,7 @@ class CommsConfig:
     stations: list[tuple[str, float, float, float]] = field(default_factory=lambda: [
         ("Pilani", 28.36, 75.59, 300.0),
         ("Boston", 42.36, -71.09, 10.0),
-        ("Svalbard", 78.23, 15.40, 500.0),
+        ("Bengaluru", 12.97, 77.59, 920.0),
     ])
     # "geometry": compute contacts from orbit + Earth rotation
     # "scheduled": fixed windows (the brief's MVP fallback)

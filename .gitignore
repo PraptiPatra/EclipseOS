@@ -9,3 +9,10 @@ dist/
 results/runs/
 *.log
 .DS_Store
+*.egg-info/
+results/experiments/*/histories/
+flight/build-qnx-*/
+qnx/stage/
+results/traces/*.kev
+core
+*.core
