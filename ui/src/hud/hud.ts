@@ -10,6 +10,7 @@ import { DemoFlight } from "../demo";
 import { FaultEngine } from "../faults/engine";
 import type { Effect } from "../faults/scenarios";
 import { AlertLayer } from "./alert";
+import { Echo } from "./echo";
 import { LabView, catalogHtml, traceHtml, stripHtml } from "./lab";
 import { QnxView, qnxHtml } from "./qnx";
 import { Payload, markReceived, type Scene } from "../imagery/payload";
@@ -57,6 +58,8 @@ export class Hud {
   /** ?labrate=3 plays scenarios faster (for recording and tests). */
   private labRate = Number(new URLSearchParams(location.search).get("labrate") ?? 1) || 1;
   private before: { speed: number; cam: CameraMode; battery: number; tempC: number } | null = null;
+  readonly echo = new Echo();
+  private greeted = new Set<string>();
   private q = <T extends HTMLElement = HTMLElement>(s: string) => this.root.querySelector(s) as T;
 
   constructor(private world: World, private clock: SimClock, root: HTMLElement) {
@@ -79,8 +82,20 @@ export class Hud {
     };
     this.lab = new LabView(this.engine, root);
     this.qnx = new QnxView(root);
-    this.engine.onStep = (st) => this.flight.log(this.met(), st.text, st.kind === "fail" || st.kind === "fault" ? "warn" : st.kind === "recover" ? "good" : "info");
+    // ECHO narrates: the intro, every step, the outcome. The engine waits for it between steps.
+    const tag = () => `${this.engine.active!.id}.${this.engine.protectedMode ? "p" : "u"}`;
+    this.engine.gate = () => this.echo.busy;
+    this.engine.onStart = () => {
+      this.echo.stop();
+      this.echo.preload(tag() + ".");
+      this.echo.say(`${tag()}.intro`);
+    };
+    this.engine.onStep = (st) => {
+      this.flight.log(this.met(), st.text, st.kind === "fail" || st.kind === "fault" ? "warn" : st.kind === "recover" ? "good" : "info");
+      this.echo.say(`${tag()}.${this.engine.steps.indexOf(st)}`);
+    };
     this.engine.onDone = () => {
+      this.echo.say(`${tag()}.end`);
       const o = this.engine.outcome!;
       this.alert.outcome(o.status, o.headline, o.status === "RECOVERED" ? "good" : o.status === "MISSION LOSS" ? "bad" : "warn");
       this.alert.slowmo(null);
@@ -233,6 +248,11 @@ export class Hud {
       this.flight.shieldOn = (e.target as HTMLInputElement).checked;
       this.flight.log(this.met(), this.flight.shieldOn ? "Shield enabled" : "Shield DISABLED (ablation)", this.flight.shieldOn ? "good" : "warn");
     });
+    // start fetching a failure's narration as soon as the pointer is on its card
+    this.root.addEventListener("pointerover", (e) => {
+      const c = (e.target as HTMLElement).closest<HTMLElement>("[data-fault], [data-try]");
+      if (c) this.echo.preload(`${c.dataset.fault ?? c.dataset.try}.`);
+    });
     this.root.addEventListener("click", (e) => {
       const t = e.target as HTMLElement;
       const v = t.closest<HTMLElement>("[data-view]");
@@ -253,6 +273,7 @@ export class Hud {
     });
     this.q("#mute").addEventListener("click", () => {
       this.alert.muted = !this.alert.muted;
+      this.echo.setMuted(this.alert.muted);
       this.q("#mute").setAttribute("aria-pressed", String(this.alert.muted));
       this.q("#mute").textContent = this.alert.muted ? "♪̸" : "♪";
     });
@@ -285,6 +306,9 @@ export class Hud {
     // the camera feed moves into the lab, where some failures show up on it
     (v === "lab" ? this.q("#labFeedSlot") : this.q("#feedSlot")).appendChild(this.feed.el);
     document.body.dataset.view = v;
+    // ECHO introduces each screen the first time it is opened
+    if (v === "flight") { if (!this.engine.running) this.echo.stop(); }
+    else if (!this.greeted.has(v) && !this.engine.active) { this.greeted.add(v); this.echo.stop(); this.echo.say(`${v}.hello`); }
   }
 
   private setProt(p: boolean): void {
@@ -334,6 +358,7 @@ export class Hud {
     this.engine.settled = true;
     this.before = null; // normal flight is restored; the next run records it afresh
     this.flight.log(this.met(), "scenario ended, satellite back to nominal flight", "good");
+    this.echo.say("lab.nominal");
   }
 
   private clearFx(): void {
@@ -342,6 +367,9 @@ export class Hud {
 
   resetFault(): void {
     if (!this.engine.active) return;
+    const wasRunning = !this.engine.settled;
+    this.echo.stop();
+    if (wasRunning) this.echo.say("lab.abort");
     const b = this.before;
     if (!this.engine.settled) { this.restoreBefore(true); if (b) this.setCam(b.cam); }
     this.engine.reset();
@@ -361,7 +389,7 @@ export class Hud {
     eng.tick(dtReal * this.labRate);
     // hold the end state long enough to read it (a lost satellite tumbles a little longer), then go back to normal
     const hold = eng.outcome?.status === "MISSION LOSS" ? 8 : 5;
-    if (eng.done && eng.t > eng.duration + hold) { this.settleFault(); return null; }
+    if (eng.done && eng.t > eng.duration + hold && !this.echo.busy) { this.settleFault(); return null; }
     const e = eng.effect, f = this.flight, b = this.before!;
     const fx = this.world.fx;
     fx.attErrDeg = e.attErr ?? 0; fx.jitterDeg = e.jitter ?? 0; fx.wingDamage = e.wingDamage ?? 0;
@@ -470,6 +498,7 @@ export class Hud {
     this.lastSimMs = simMs;
     const metMin = this.met();
     const inShadow = s.sunlit < 0.5;
+    this.echo.update(nowMs, this.view !== "flight" || this.engine.running);
     const sunElev = this.sunElevAtNadir();
 
     if (!this.seeded && performance.now() > 2500) this.seedArchive();
