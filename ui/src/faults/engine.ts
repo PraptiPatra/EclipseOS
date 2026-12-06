@@ -15,6 +15,8 @@ export class FaultEngine {
   onStep?: (s: Step) => void;
   onDone?: () => void;
   onStart?: () => void;
+  /** While this returns true (the guide is still talking), the next step waits. */
+  gate?: () => boolean;
   private eff: Effect = { alert: 0 };
 
   get scenarios(): Scenario[] { return SCENARIOS; }
@@ -47,7 +49,14 @@ export class FaultEngine {
   tick(dt: number): void {
     const sc = this.active;
     if (!sc) return;
+    const prev = this.t;
     this.t += dt; // keeps counting after the end, so the HUD can time the hand-back
+    if (this.gate?.()) {
+      // hold just before the next step (or the outcome) until the guide has finished explaining
+      const next = this.steps.find((st) => !this.shown.includes(st));
+      const cap = next ? next.at : this.done ? Infinity : this.duration;
+      if (this.t >= cap) this.t = Math.max(prev, cap - 1e-3);
+    }
     for (const st of this.steps) {
       if (st.at <= this.t && !this.shown.includes(st)) { this.shown.push(st); this.onStep?.(st); }
     }
