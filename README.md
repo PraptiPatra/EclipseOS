@@ -56,11 +56,12 @@ row, deadline 150 ms.
 
 In the last row the planner is starved, so Shield waits until its 140 ms cut-off and then
 commands on its own; that is the hardest case. QNX cut the misses from 260 to 4, but not to
-zero. Those 4 decisions are under investigation; the QNX target is a virtual machine on a
-Windows laptop, so the host can pause its virtual CPUs.
+zero: in those 4 decisions the time from Shield's 140 ms timer to its command exceeded the
+10 ms guard ([ENGINEERING_NOTES.md](docs/ENGINEERING_NOTES.md) §12). The QNX target is a
+virtual machine on a Windows laptop, so part of that delay may come from the host.
 
-**What broke on the way, and why**: [ENGINEERING_NOTES.md](docs/ENGINEERING_NOTES.md), 11
-bugs found by testing; the last two could only show up on QNX.
+**What broke on the way, and why**: [ENGINEERING_NOTES.md](docs/ENGINEERING_NOTES.md), 12
+lessons from testing; the last three could only show up on QNX.
 
 ## Layout
 
