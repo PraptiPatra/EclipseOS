@@ -127,6 +127,19 @@ struct FakeGateway {
     } buf;
     while (!stop) {
       auto r = ch->receive(&buf, sizeof buf, 50 * kMs);
+      if (r.kind == ipc::RecvResult::Unblock) {
+        // QNX: a client that times out or is killed while we hold its request stays blocked
+        // until we release it (the channel has _NTO_CHF_UNBLOCK). The real gateway does this;
+        // a server that ignores it makes its clients unkillable, even by SIGKILL.
+        std::lock_guard<std::mutex> g(mu);
+        for (auto it = waiting.begin(); it != waiting.end(); ++it)
+          if (*it == r.handle) {
+            waiting.erase(it);
+            break;
+          }
+        ch->reply_error(r.handle, ETIMEDOUT);
+        continue;
+      }
       if (r.kind != ipc::RecvResult::Message) continue;
       IpcAck ack{0};
       std::lock_guard<std::mutex> g(mu);
@@ -281,27 +294,10 @@ int main(int argc, char** argv) {
   PHASE("C: inject crash, wait for Core to die");
   if (core) core->pulse(kPulseInjectCrash, 0);
   int status = 0;
-  bool died = wait_child(core_pid, &status, 3000);
-  if (died) {
-    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
-    std::printf("   Core died of SIGSEGV\n");
-  } else {
-    // On a QNX image running the crash dumper, a faulted process can be held by the dump path
-    // instead of exiting. What matters for the spacecraft: Shield notices (heartbeat lost),
-    // asks for a restart, and the remains can be cleared so a fresh Core starts.
-    PHASE("C: crashed Core held by the dump path; expect restart request");
-    std::printf("   Core faulted but is held (QNX crash-dump path); checking recovery instead\n");
-    char rb[64];
-    bool asked = false;
-    for (int i = 0; i < 3 && !asked; ++i) {
-      auto rr = launcher->receive(rb, sizeof rb, 3000 * kMs);
-      asked = rr.kind == ipc::RecvResult::Pulse && rr.code == kPulseRestartCore;
-    }
-    CHECK(asked);
-    kill(core_pid, SIGKILL);  // what the launcher does on a restart request
-    CHECK(wait_child(core_pid, &status, 5000));
-    std::printf("   restart requested by Shield; held Core removed with SIGKILL\n");
-  }
+  bool died = wait_child(core_pid, &status, 10000);
+  CHECK(died && WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
+  if (died) std::printf("   Core died of SIGSEGV; Shield kept commanding\n");
+  else kill(core_pid, SIGKILL);
   c = step(14);
   CHECK(c.step == 14 && c.shield_latency_ms < 300);  // Shield unaffected by the crash
 
