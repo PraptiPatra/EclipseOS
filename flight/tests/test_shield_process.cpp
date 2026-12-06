@@ -193,13 +193,13 @@ int main(int argc, char** argv) {
     CHECK(c.shield_latency_ms < 50);
   }
 
-  std::printf("B: planner alive but silent -> fallback exactly at the 150 ms deadline\n");
+  std::printf("B: planner alive but silent -> fallback at the 130 ms decision point, before the 150 ms deadline\n");
   for (uint32_t k = 6; k <= 8; ++k) {
     CmdMsg c = run_step(k, false, true);
     CHECK(c.step == k);
     CHECK(c.source == static_cast<uint8_t>(CommandSource::ShieldFallback));
     CHECK(c.reject_reasons & kRejNoProposal);
-    CHECK(c.shield_latency_ms >= 135 && c.shield_latency_ms < 150);
+    CHECK(c.shield_latency_ms >= 125 && c.shield_latency_ms < 150);  // decides 20 ms before the deadline
     std::printf("   step %u fallback after %.1f ms\n", k, c.shield_latency_ms);
   }
 
