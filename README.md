@@ -14,9 +14,9 @@ passes and injected faults. Two onboard processes share the work:
 They talk through QNX native message passing (`MsgSend` / `MsgReceive` / `MsgReply` and
 pulses).
 
-> Status: QNX Global Hackathon 2026 entry. The flight software builds for QNX 8.0 and **all
-> five flight test suites pass on a real QNX 8.0 target** (QEMU). The QNX deadline benchmark
-> is the last measurement still being added to [`docs/TIMING.md`](docs/TIMING.md).
+> Status: QNX Global Hackathon 2026 entry. The flight software builds for QNX 8.0, **all
+> five flight test suites pass on a real QNX 8.0 target** (QEMU), and the deadline benchmark
+> has been measured on both Linux and QNX ([`docs/TIMING.md`](docs/TIMING.md)).
 
 ## Results at a glance
 
@@ -41,12 +41,23 @@ level; with Shield, under 2 min ([RESULTS.md](docs/RESULTS.md) §3).
 CPU budget, Shield had to fall back on its own command in 16 steps per faulty mission instead
 of 62 ([RESULTS.md](docs/RESULTS.md) §4).
 
-**On real QNX 8.0** (QEMU, 2 CPUs): Shield issues its fallback about 141 ms after a planner
-hang (deadline 150 ms); a hung or crashed planner is detected and restarted; Core runs under
-`SCHED_SPORADIC`; and with no load the worst Shield decision took 9.5 ms. The overload
-benchmark compares Linux and QNX in [TIMING.md](docs/TIMING.md). On Linux, 260 of 2,870
-decisions missed the deadline in the worst case, because Linux throttles all real-time
-threads under overload.
+**On real QNX 8.0** (QEMU, 2 CPUs), every flight test passes: Shield issues its fallback
+about 141 ms after a planner hang (deadline 150 ms), a hung or crashed planner is detected and
+restarted, and Core runs under `SCHED_SPORADIC`.
+
+**The deadline, Linux vs QNX** ([TIMING.md](docs/TIMING.md)): 2,870 Shield decisions per
+row, deadline 150 ms.
+
+| Condition | Linux: worst / late | QNX 8.0: worst / late |
+|---|---|---|
+| No load | 4.9 ms / 0 | 9.5 ms / 0 |
+| CPU overload (planner keeps its sporadic budget) | 122.4 ms / 0 | 104.7 ms / 0 |
+| CPU overload, planner without CPU budget | 160.9 ms / **260** | 153.9 ms / **4** |
+
+In the last row the planner is starved, so Shield waits until its 140 ms cut-off and then
+commands on its own; that is the hardest case. QNX cut the misses from 260 to 4, but not to
+zero. Those 4 decisions are under investigation; the QNX target is a virtual machine on a
+Windows laptop, so the host can pause its virtual CPUs.
 
 **What broke on the way, and why**: [ENGINEERING_NOTES.md](docs/ENGINEERING_NOTES.md), 11
 bugs found by testing; the last two could only show up on QNX.
