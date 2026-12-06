@@ -33,7 +33,10 @@ namespace {
 
 constexpr const char* kWho = "shield";
 constexpr int64_t kMs = 1'000'000;
-constexpr double kDecisionGuardMs = 10.0;
+// Time between Shield's own decision point and the hard deadline. It must cover the delay
+// from "timer due" to "command issued" on the target. Measured on QNX 8.0 (QEMU on a laptop,
+// CPU overload): median 1.5 ms, worst 13.9 ms, so 10 ms was too thin (ENGINEERING_NOTES §12).
+constexpr double kDecisionGuardMs = 20.0;
 
 struct Shield {
   std::unique_ptr<ipc::Channel> ch;

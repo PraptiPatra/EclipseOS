@@ -12,6 +12,7 @@
 #   qnx/eclipse.sh start | stop      start/stop the flight stack on the target
 #   qnx/eclipse.sh fly [args]        fly a mission from this host against the target
 #   qnx/eclipse.sh timing            run the deadline benchmark on the target
+#   qnx/eclipse.sh timing-guard20    rebuild, then re-run the overload conditions (20 ms guard)
 #   qnx/eclipse.sh trace [secs]      record a kernel event trace during a mission
 #   qnx/eclipse.sh vm-start          boot the existing target again (no rebuild)
 #   qnx/eclipse.sh vm-stop           shut the target down
@@ -243,9 +244,13 @@ cmd_timing() {
   local ip; ip=$(target_ip)
   raise_iosock_priority || die "io-sock is still below the injected load, so the overload would cut the link and freeze the VM. Nothing was run. Copy everything above and send it to Claude."
   cd "$REPO/ground"
-  "$PY" -m eclipse_lab.timing run --host "$ip" --out "$REPO/results/timing/qnx.json" --seeds "${1:-1-5}"
-  "$PY" -m eclipse_lab.timing compare "$REPO/results/timing/linux.json" "$REPO/results/timing/qnx.json" \
-        --out "$REPO/results/timing" --report "$REPO/docs/TIMING.md"
+  # TIMING_OUT / TIMING_CONDITIONS / TIMING_LABEL select a separate run, e.g. after a change
+  "$PY" -m eclipse_lab.timing run --host "$ip" --out "$REPO/results/timing/${TIMING_OUT:-qnx}.json" \
+        --seeds "${1:-1-5}" ${TIMING_CONDITIONS:+--conditions "$TIMING_CONDITIONS"} \
+        ${TIMING_LABEL:+--label "$TIMING_LABEL"}
+  local runs=("$REPO/results/timing/linux.json"); local f
+  for f in "$REPO"/results/timing/qnx*.json; do runs+=("$f"); done
+  "$PY" -m eclipse_lab.timing compare "${runs[@]}" --out "$REPO/results/timing" --report "$REPO/docs/TIMING.md"
   say "results (also in docs/TIMING.md):"
   grep '^| ' "$REPO/docs/TIMING.md"
 }
@@ -283,6 +288,8 @@ case "${1:-}" in
   fly) shift; cmd_fly "$@" ;;
   timing) shift; cmd_timing "$@" ;;
   trace) shift; cmd_trace "$@" ;;
+  timing-guard20) shift; cmd_build; vm_running || boot_vm; cmd_deploy; TIMING_OUT=qnx_guard20 TIMING_CONDITIONS=overload,overload_ns \
+                  TIMING_LABEL="guard 20 ms" cmd_timing "$@" ;;
   vm-stop) cmd_vm_stop ;;
   all) cmd_build; cmd_vm; cmd_deploy; cmd_test; cmd_info ;;
   check) cmd_build; vm_running || boot_vm; cmd_deploy; cmd_test; cmd_info ;;
