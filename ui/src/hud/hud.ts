@@ -294,9 +294,11 @@ export class Hud {
 
   /** Inject an anomaly: slow time down, frame the satellite, let the engine drive the state. */
   startFault(id: string, prot: boolean): void {
-    if (this.engine.active) this.restoreBefore(false);
+    if (this.engine.active && !this.engine.settled) this.restoreBefore(false);
     const f = this.flight;
-    this.before = { speed: this.clock.paused ? 0 : this.clock.speed, cam: this.world.mode, battery: f.battery, tempC: f.tempC };
+    // remember normal flight only once: a "compare" or "run again" must not record the 2x slow motion as normal
+    if (!this.before) this.before = { speed: this.clock.paused ? 0 : this.clock.speed, cam: this.world.mode, battery: f.battery, tempC: f.tempC };
+    else { f.battery = this.before.battery; f.tempC = this.before.tempC; }
     this.engine.start(id, prot);
     const sc = this.engine.active!;
     f.scripted = true;
@@ -320,15 +322,34 @@ export class Hud {
     if (full && b) { this.setSpeed(b.speed); }
   }
 
+  /** The run has played out: hand the satellite back to normal flight, keep the trace on screen. */
+  private settleFault(): void {
+    const b = this.before;
+    this.restoreBefore(true);
+    if (b) this.setCam(b.cam);
+    this.clearFx();
+    this.alert.set(0);
+    this.alert.slowmo(null);
+    this.alert.outcome(null); // the result stays in the trace panel
+    this.engine.settled = true;
+    this.before = null; // normal flight is restored; the next run records it afresh
+    this.flight.log(this.met(), "scenario ended, satellite back to nominal flight", "good");
+  }
+
+  private clearFx(): void {
+    Object.assign(this.world.fx, { attErrDeg: 0, jitterDeg: 0, wingDamage: 0, heat: 0, flash: 0, glare: 0, link: "ok" });
+  }
+
   resetFault(): void {
     if (!this.engine.active) return;
-    this.restoreBefore(true);
+    const b = this.before;
+    if (!this.engine.settled) { this.restoreBefore(true); if (b) this.setCam(b.cam); }
     this.engine.reset();
     this.before = null;
     this.alert.set(0);
     this.alert.slowmo(null);
     this.alert.outcome(null);
-    Object.assign(this.world.fx, { attErrDeg: 0, jitterDeg: 0, wingDamage: 0, heat: 0, flash: 0, glare: 0, link: "ok" });
+    this.clearFx();
     this.root.querySelectorAll<HTMLElement>("[data-fault]").forEach((b) => b.classList.remove("on"));
     this.flight.log(this.met(), "anomaly cleared, systems nominal", "good");
   }
@@ -336,8 +357,11 @@ export class Hud {
   /** Apply the running scenario to the satellite, the power model and the screen. */
   private applyFault(dtReal: number, inShadow: boolean): Effect | null {
     const eng = this.engine;
-    if (!eng.active) return null;
+    if (!eng.active || eng.settled) return null;
     eng.tick(dtReal * this.labRate);
+    // hold the end state long enough to read it (a lost satellite tumbles a little longer), then go back to normal
+    const hold = eng.outcome?.status === "MISSION LOSS" ? 8 : 5;
+    if (eng.done && eng.t > eng.duration + hold) { this.settleFault(); return null; }
     const e = eng.effect, f = this.flight, b = this.before!;
     const fx = this.world.fx;
     fx.attErrDeg = e.attErr ?? 0; fx.jitterDeg = e.jitter ?? 0; fx.wingDamage = e.wingDamage ?? 0;
@@ -552,7 +576,7 @@ export class Hud {
         </div>`;
     } else if (this.sub === "ADCS") {
       const err = fe?.attErr ?? 0.008 + 0.004 * Math.abs(Math.sin(t * 0.37));
-      const id = this.engine.active?.id;
+      const id = fe ? this.engine.active?.id : undefined;
       const rw = [1, 2, 3, 4].map((k) => (id === "wheel" && k === 3 ? 0 : Math.round(1800 + 900 * Math.sin(t * 0.004 * k + k))));
       const mode = fe?.mode === "SAFE" && id === "wheel" ? "DETUMBLE" : (fe?.attErr ?? 0) > 20 ? "TUMBLING" : "NADIR";
       html = `
@@ -623,7 +647,7 @@ export class Hud {
     this.q("#shield").classList.toggle("alert", alert);
     this.q("#shield").classList.toggle("off", !f.shieldOn);
     let st: string, why: string;
-    if (this.engine.active) {
+    if (this.engine.active && !this.engine.settled) {
       const e = this.engine.effect;
       const lastStep = this.engine.shown[this.engine.shown.length - 1];
       st = f.mode === "LOST" ? "MISSION LOST" : f.mode === "REBOOT" ? "COMPUTER REBOOTING" : f.decidedBy === "shield" ? "SHIELD IN CONTROL" : f.decidedBy === "none" ? "NO SAFETY NET" : e.alert ? "ANOMALY IN PROGRESS" : "PLANNER IN CONTROL";

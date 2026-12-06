@@ -8,6 +8,8 @@ export class FaultEngine {
   protectedMode = true;
   t = 0;
   done = false;
+  /** The run is over and the satellite has been handed back to normal flight. */
+  settled = false;
   /** Visible trace so far. */
   shown: Step[] = [];
   onStep?: (s: Step) => void;
@@ -27,6 +29,7 @@ export class FaultEngine {
     this.protectedMode = prot;
     this.t = 0;
     this.done = false;
+    this.settled = false;
     this.shown = [];
     this.onStart?.();
     this.tick(0);
@@ -36,6 +39,7 @@ export class FaultEngine {
   reset(): void {
     this.active = null;
     this.done = false;
+    this.settled = false;
     this.shown = [];
     this.eff = { alert: 0 };
   }
@@ -43,7 +47,7 @@ export class FaultEngine {
   tick(dt: number): void {
     const sc = this.active;
     if (!sc) return;
-    if (!this.done) this.t += dt;
+    this.t += dt; // keeps counting after the end, so the HUD can time the hand-back
     for (const st of this.steps) {
       if (st.at <= this.t && !this.shown.includes(st)) { this.shown.push(st); this.onStep?.(st); }
     }

@@ -82,7 +82,7 @@ export class LabView {
   private renderTrace(): void {
     const e = this.engine, sc = e.active;
     const state = this.root.querySelector("#ltState")!;
-    const key = sc ? `${sc.id}|${e.protectedMode}|${e.shown.length}|${e.done}` : "none";
+    const key = sc ? `${sc.id}|${e.protectedMode}|${e.shown.length}|${e.done}|${e.settled}` : "none";
     if (key === this.traceKey) return;
     this.traceKey = key;
     if (!sc) {
@@ -90,8 +90,8 @@ export class LabView {
       state.className = "src";
       return;
     }
-    state.textContent = e.done ? "COMPLETE" : e.protectedMode ? "QNX + SHIELD · LIVE" : "UNPROTECTED · LIVE";
-    state.className = `src ${e.done ? "" : e.protectedMode ? "live" : "bad"}`;
+    state.textContent = e.settled ? "COMPLETE · BACK TO NOMINAL" : e.done ? "COMPLETE" : e.protectedMode ? "QNX + SHIELD · LIVE" : "UNPROTECTED · LIVE";
+    state.className = `src ${e.settled ? "good" : e.done ? "" : e.protectedMode ? "live" : "bad"}`;
     const o = e.outcome!;
     const cls = o.status === "RECOVERED" ? "good" : o.status === "MISSION LOSS" ? "bad" : "warn";
     const steps = e.shown.map((st, i) => `
