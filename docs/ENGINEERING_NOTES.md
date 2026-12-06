@@ -207,8 +207,10 @@ waiting: the path to the radio must sit above any background work that can run a
 load (30) and the planner's sporadic budget (35), below Shield (50). It checks the result with
 `pidin` on the target and refuses to start the overload if the change did not take, rather
 than freeze the VM again. QNX documents the `io-sock` priority (`qnx.priority`) as a startup
-tunable, so a running `io-sock` may refuse a live change; the script then re-prioritises the
-running process. The overload also ends before the mission does, so a run can always finish.
+tunable, and the live change was indeed refused ("read only tunable … set by a config
+file"). The script then re-prioritises the running process with `slay -P 41r io-sock`: all 43
+`io-sock` threads went from 21 to 41, and the link stayed up through every overload mission.
+The overload also ends before the mission does, so a run can always finish.
 
 **Rule.** Every EclipseOS priority is now chosen with the whole system in view, not only the
 flight processes: Shield 50 > gateway 40 / network stack 41 > planner budget 35 > background
