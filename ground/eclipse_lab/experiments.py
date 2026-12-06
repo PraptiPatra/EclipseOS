@@ -52,10 +52,12 @@ _stack = None
 _link = None
 
 
-def _worker_init(build: str, sporadic: str):
+def _worker_init(build: str, sporadic: str, host: str | None = None):
     global _stack, _link
-    from eclipse_link.runner import FlightStack
-    _stack = FlightStack(build, env={"ECLIPSE_CORE_SPORADIC": sporadic})
+    from eclipse_link.runner import FlightStack, RemoteStack
+    env = {"ECLIPSE_CORE_SPORADIC": sporadic}
+    # --host: the flight stack runs on a QNX target (one stack, one mission at a time)
+    _stack = RemoteStack(host, env=env) if host else FlightStack(build, env=env)
     _link = _stack.connect()
     import atexit
     atexit.register(_stack.stop)
@@ -84,8 +86,8 @@ def _run(job: Job) -> dict:
     return out
 
 
-def run_grid(build: str, out_dir: Path, seeds: list[int], arms: list[str], scenarios: list[str],
-             workers: int = 3, history_seed: int = 1) -> Path:
+def run_grid(build: str | None, out_dir: Path, seeds: list[int], arms: list[str], scenarios: list[str],
+             workers: int = 3, history_seed: int = 1, host: str | None = None) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / "missions.jsonl"
     done = set()
@@ -109,8 +111,8 @@ def run_grid(build: str, out_dir: Path, seeds: list[int], arms: list[str], scena
     ctx = mp.get_context("spawn")
     with path.open("a") as f:
         for (sporadic, parallel), group in sorted(groups.items(), key=lambda kv: (not kv[0][1], kv[0][0])):
-            n = workers if parallel else 1
-            with ctx.Pool(n, initializer=_worker_init, initargs=(build, sporadic)) as pool:
+            n = workers if parallel and not host else 1
+            with ctx.Pool(n, initializer=_worker_init, initargs=(build, sporadic, host)) as pool:
                 for res in pool.imap_unordered(_run, group):
                     hist = res.pop("history", None)
                     elog = res.pop("event_log", None)
@@ -128,7 +130,9 @@ def run_grid(build: str, out_dir: Path, seeds: list[int], arms: list[str], scena
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--build", required=True)
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("--build", help="local flight/build directory (Linux)")
+    g.add_argument("--host", help="QNX target address; the stack is started there over ssh")
     ap.add_argument("--out", required=True)
     ap.add_argument("--seeds", default="1-20")
     ap.add_argument("--arms", default="all", help="comma list, 'main', 'ablation' or 'all'")
@@ -141,10 +145,10 @@ def main(argv=None) -> int:
             "all": list(ARMS)}.get(a.arms, a.arms.split(","))
     scen = SCENARIOS if a.scenarios == "all" else a.scenarios.split(",")
     meta = {"started": time.strftime("%Y-%m-%dT%H:%M:%S"), "seeds": seeds, "arms": arms, "scenarios": scen,
-            "arm_config": {k: ARMS[k] for k in arms}, "platform": os.uname().sysname}
+            "arm_config": {k: ARMS[k] for k in arms}, "platform": "QNX (target " + a.host + ")" if a.host else os.uname().sysname}
     Path(a.out).mkdir(parents=True, exist_ok=True)
     (Path(a.out) / "meta.json").write_text(json.dumps(meta, indent=2))
-    run_grid(a.build, Path(a.out), seeds, arms, scen, a.workers)
+    run_grid(a.build, Path(a.out), seeds, arms, scen, a.workers, host=a.host)
     return 0
 
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import queue
+import shlex
 import shutil
 import signal
 import socket
@@ -328,3 +329,47 @@ def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+class RemoteStack:
+    """Starts and stops the flight stack on a QNX target (e.g. the QEMU VM) over ssh.
+
+    The target must hold the binaries in ``bindir`` (``qnx/target.sh deploy`` puts them
+    there). The launcher runs as root so that it can use real-time priorities and
+    SCHED_SPORADIC; the twin then connects to ``host:port`` over TCP.
+    """
+
+    NAMES = ("eclipse_launcher", "eclipse_core", "eclipse_shield", "eclipse_gateway", "eclipse_load")
+
+    def __init__(self, host: str, port: int = 7700, user: str = "root", bindir: str = "/data/eclipse/bin",
+                 env: dict | None = None, ssh_opts: list[str] | None = None, log: str = "/tmp/eclipse_stack.log"):
+        self.host, self.port, self.bindir = host, port, bindir
+        self.ssh = ["ssh", *(ssh_opts or ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
+                                          "-o", "ConnectTimeout=10"]), f"{user}@{host}"]
+        self.stop(quiet=True)  # nothing left over from an earlier run
+        envs = " ".join(f"{k}={shlex.quote(str(v))}" for k, v in (env or {}).items())
+        cmd = (f"{envs} nohup {bindir}/eclipse_launcher --bindir {bindir} --port {port} "
+               f"> {log} 2>&1 < /dev/null &")
+        subprocess.run(self.ssh + [cmd], check=True, timeout=30)
+        time.sleep(1.0)  # let the gateway bind its port
+
+    def remote(self, cmd: str, timeout: float = 60.0) -> str:
+        return subprocess.run(self.ssh + [cmd], capture_output=True, text=True, timeout=timeout).stdout
+
+    def connect(self, timeout_s: float = 15.0) -> FlightLink:
+        return FlightLink(self.host, self.port, timeout_s)
+
+    def stop(self, quiet: bool = False) -> None:
+        # SIGTERM lets the launcher stop its children; then make sure nothing is left.
+        kill = "; ".join(f"slay -f -Q {n} 2>/dev/null" for n in self.NAMES)
+        kill9 = "; ".join(f"slay -f -Q -s KILL {n} 2>/dev/null" for n in self.NAMES)
+        try:
+            subprocess.run(self.ssh + [f"{kill}; sleep 1; {kill9}; true"], capture_output=quiet, timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.stop()

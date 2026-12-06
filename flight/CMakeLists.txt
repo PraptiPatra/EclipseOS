@@ -20,7 +20,10 @@ add_library(eclipse_common STATIC
   src/planner.cpp
   src/calibrator.cpp)
 target_include_directories(eclipse_common PUBLIC include)
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "QNX")
+if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
+  # QNX: threads and message passing are in libc; BSD sockets (gateway) are in libsocket.
+  target_link_libraries(eclipse_common PUBLIC socket)
+else()
   find_package(Threads REQUIRED)
   target_link_libraries(eclipse_common PUBLIC Threads::Threads)
 endif()
@@ -60,3 +63,8 @@ add_executable(eclipse_load src/apps/eclipse_load.cpp)
 target_link_libraries(eclipse_load eclipse_common)
 add_executable(eclipse_layout tools/eclipse_layout.cpp)
 target_link_libraries(eclipse_layout eclipse_common)
+
+# Everything the target needs, for `cmake --install` / the QNX image scripts.
+install(TARGETS eclipse_gateway eclipse_shield eclipse_core eclipse_launcher eclipse_load eclipse_layout
+        test_ipc test_shield test_planner test_shield_process test_core_process
+        RUNTIME DESTINATION bin)

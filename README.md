@@ -28,6 +28,9 @@ pulses).
 | `ground/eclipse_lab/` | Experiment runner (parallel flight stacks) and statistics/figures |
 | `docs/SAFETY_CONTRACT.md` | What Shield guarantees, and under which assumptions |
 | `docs/RESULTS.md` | Experimental results (generated) |
+| `docs/TIMING.md` | Deadline benchmark, Linux vs QNX (generated) |
+| `docs/ENGINEERING_NOTES.md` | What testing taught us: bugs found by the experiments and how they were fixed |
+| `qnx/` | QNX 8.0 build, QEMU target, deploy, on-target tests, kernel traces (`qnx/README.md`) |
 
 ## Developer quick start (Linux, POSIX fallback IPC)
 
@@ -61,6 +64,16 @@ cd ground && python -m eclipse_lab.experiments --build ../flight/build --out ../
 
 ```bash
 cd ground && python -m eclipse_lab.analysis ../results/experiments/stage3 --report ../docs/RESULTS.md
+```
+
+## Running on QNX 8.0
+
+See [`qnx/README.md`](qnx/README.md): from a Windows laptop (WSL2) to the flight software
+running on a real QNX 8.0 target in QEMU. After that, one command builds, boots, deploys and
+tests:
+
+```bash
+qnx/eclipse.sh all
 ```
 
 ## License

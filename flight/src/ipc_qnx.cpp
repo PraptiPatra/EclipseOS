@@ -67,7 +67,9 @@ class QnxChannel final : public Channel {
             continue;
           case _PULSE_CODE_UNBLOCK:
             r.kind = RecvResult::Unblock;  // a client blocked on us timed out
-            r.handle = static_cast<ReplyHandle>(p.value.sival_long);
+            // value carries the rcvid of the client that unblocked; read it pointer-wide so it is
+            // correct on 64-bit targets whichever sigval member the headers name it.
+            r.handle = static_cast<ReplyHandle>(reinterpret_cast<intptr_t>(p.value.sival_ptr));
             return r;
           case _PULSE_CODE_COIDDEATH:
           case _PULSE_CODE_THREADDEATH:
