@@ -127,17 +127,18 @@ kill_leftovers() {
   # would make the next run fail; clear everything EclipseOS first.
   on_target "for n in test_ipc test_shield test_planner test_shield_process test_core_process \
              eclipse_launcher eclipse_core eclipse_shield eclipse_gateway eclipse_load; do \
-             slay -f -Q -s KILL \$n 2>/dev/null; done; rm -f /var/dumps/*.core; true"
+             slay -f -Q -s KILL \$n 2>/dev/null; done; \
+             rm -f /var/dumps/*.core /tmp/*.core /data/home/root/*.core \$HOME/*.core; true"
 }
 
 diagnose() {
   local test="$1" ip; ip=$(target_ip)
   say "collecting diagnostics for $test"
   echo "----- process/thread states on the target (pidin) -----"
-  on_target "pidin -f aNbhJ 2>/dev/null | grep -E 'eclipse|test_' || pidin | grep -E 'eclipse|test_'" || true
+  on_target "pidin | grep -E 'eclipse|test_|dumper'" || true
   echo "----- crash dumps on the target -----"
-  on_target "ls -l /var/dumps/ 2>/dev/null" || true
-  local dumps; dumps=$(on_target "ls /var/dumps/*.core 2>/dev/null" || true)
+  local dumps; dumps=$(on_target "ls /var/dumps/*.core /tmp/*.core /data/home/root/*.core \$HOME/*.core 2>/dev/null | sort -u" || true)
+  echo "${dumps:-none}"
   local d
   for d in $dumps; do
     local name; name=$(basename "$d" .core)
@@ -146,6 +147,8 @@ diagnose() {
     sdp_env
     ntox86_64-gdb -batch -ex "thread apply all bt 20" "$BUILD/$name" "/tmp/$name.core" 2>&1 | grep -v "^warning" | head -n 80
   done
+  echo "----- last lines of $test's log -----"
+  on_target "tail -n 40 /tmp/$test.log" || true
 }
 
 cmd_test() {
@@ -161,8 +164,10 @@ cmd_test() {
     echo "--- $t"
     # remote watchdog: no test may run longer than 150 s
     set +e
-    on_target "cd $BINDIR; (sleep 150; slay -f -Q -s KILL $t) > /dev/null 2>&1 & wd=\$!; \
-               ./$t $args > /tmp/$t.log 2>&1; rc=\$?; kill \$wd 2>/dev/null; tail -n 25 /tmp/$t.log; exit \$rc"
+    # watchdog on this side: if a test hangs, the ssh session is cut after 150 s and the
+    # leftovers are cleared below (a background timer on the target would keep ssh open)
+    timeout 150 ssh "${SSH_OPTS[@]}" "root@$(target_ip)" \
+      "cd $BINDIR && ./$t $args > /tmp/$t.log 2>&1; rc=\$?; tail -n 25 /tmp/$t.log; exit \$rc" < /dev/null
     rc=$?
     set -e
     if [[ $rc -ne 0 ]]; then

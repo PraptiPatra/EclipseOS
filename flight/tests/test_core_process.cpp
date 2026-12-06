@@ -155,6 +155,19 @@ struct FakeGateway {
   }
 };
 
+// waitpid() with a deadline, so a child that never exits is reported, not waited on forever.
+static bool wait_child(pid_t pid, int* status, int64_t timeout_ms) {
+  int64_t t0 = rt::mono_ns();
+  while (rt::ms_since(t0) < timeout_ms) {
+    pid_t r = waitpid(pid, status, WNOHANG);
+    if (r == pid) return true;
+    if (r < 0) return false;
+    rt::sleep_ns(10 * kMs);
+  }
+  std::printf("   child %d did not exit within %lld ms\n", static_cast<int>(pid), static_cast<long long>(timeout_ms));
+  return false;
+}
+
 static pid_t spawn(const char* path) {
   pid_t pid;
   char* args[] = {const_cast<char*>(path), nullptr};
@@ -253,7 +266,7 @@ int main(int argc, char** argv) {
   CHECK(lr.kind == ipc::RecvResult::Pulse && lr.code == kPulseRestartCore);
   PHASE("B: kill hung Core");
   kill(core_pid, SIGKILL);  // what the launcher would do
-  waitpid(core_pid, nullptr, 0);
+  CHECK(wait_child(core_pid, nullptr, 5000));
 
   PHASE("C: restart Core");
   std::printf("C: restarted Core resumes; then a crash is injected\n");
@@ -268,8 +281,9 @@ int main(int argc, char** argv) {
   PHASE("C: inject crash, wait for Core to die");
   if (core) core->pulse(kPulseInjectCrash, 0);
   int status = 0;
-  waitpid(core_pid, &status, 0);
-  CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
+  bool died = wait_child(core_pid, &status, 10000);
+  CHECK(died && WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
+  if (!died) kill(core_pid, SIGKILL);
   c = step(14);
   CHECK(c.step == 14 && c.shield_latency_ms < 300);  // Shield unaffected by the crash
 
@@ -279,7 +293,7 @@ int main(int argc, char** argv) {
   }
   PHASE("stop Shield");
   kill(shield_pid, SIGTERM);
-  waitpid(shield_pid, nullptr, 0);
+  if (!wait_child(shield_pid, nullptr, 3000)) kill(shield_pid, SIGKILL);
   gw.stop = true;
   server.join();
   if (failures) {

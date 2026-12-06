@@ -10,6 +10,7 @@
 // is still alive. Fault injection pulses on Core's own channel simulate a crash (SIGSEGV)
 // or a hang, for the Fault Lab.
 #include <signal.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -229,6 +230,17 @@ int main(int argc, char** argv) {
   for (int i = 1; i < argc; ++i)
     if (std::strcmp(argv[i], "-p") == 0 && i + 1 < argc) prio = std::atoi(argv[++i]);
   rt::set_self_priority(prio, kWho);
+
+  // Recovery beats forensics: if Core crashes, the QNX dumper freezes it while writing its
+  // memory to disk, and the launcher cannot restart it until that finishes. Cap the dump
+  // (default 1 MB: registers and stacks, enough for a backtrace) so a crash costs
+  // milliseconds, not seconds. ECLIPSE_CORE_DUMP_KB overrides it (0 = no memory dumped).
+  {
+    const char* kb = std::getenv("ECLIPSE_CORE_DUMP_KB");
+    rlimit lim{};
+    lim.rlim_cur = lim.rlim_max = static_cast<rlim_t>(kb ? std::atol(kb) : 1024) * 1024;
+    setrlimit(RLIMIT_CORE, &lim);
+  }
 
   auto ch = ipc::Channel::attach(ipc::service_name(kNameCore));
   if (!ch) {
