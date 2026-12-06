@@ -1,7 +1,7 @@
 // Checks the QNX-style send/receive/reply semantics that the flight software relies on.
-#include <cassert>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 
@@ -10,17 +10,28 @@
 
 using namespace eclipse;
 
+// Always-on check: unlike CHECK(), it is not compiled out in Release builds (the QNX build
+// is Release), and the expression is always evaluated, so it may have side effects.
+#define CHECK(cond)                                                       \
+  do {                                                                    \
+    if (!(cond)) {                                                        \
+      std::fprintf(stderr, "test_ipc: FAILED %s (line %d, errno %d: %s)\n", #cond, __LINE__, errno, \
+                   std::strerror(errno));                                 \
+      std::exit(1);                                                       \
+    }                                                                     \
+  } while (0)
+
 int main() {
   auto ch = ipc::Channel::attach("eclipse_test");
-  assert(ch);
+  CHECK(ch);
 
   // 1. A receive with nothing pending must time out (bounded wait, never stuck).
   char buf[64];
   int64_t t0 = rt::mono_ns();
   auto r = ch->receive(buf, sizeof buf, 50'000'000);
-  assert(r.kind == ipc::RecvResult::Timeout);
+  CHECK(r.kind == ipc::RecvResult::Timeout);
   double waited = rt::ms_since(t0);
-  assert(waited >= 45 && waited < 500);
+  CHECK(waited >= 45 && waited < 500);
 
   // 2. Synchronous send/receive/reply, plus a pulse that needs no reply.
   std::thread server([&] {
@@ -34,31 +45,31 @@ int main() {
         ch->reply(rr.handle, &v, sizeof v);
         ++got;
       } else if (rr.kind == ipc::RecvResult::Pulse) {
-        assert(rr.code == 7 && rr.value == 42);
+        CHECK(rr.code == 7 && rr.value == 42);
         ++got;
       }
     }
   });
   auto conn = ipc::Connection::open("eclipse_test", 1'000'000'000);
-  assert(conn);
-  assert(conn->pulse(7, 42) == 0);
+  CHECK(conn);
+  CHECK(conn->pulse(7, 42) == 0);
   int v = 21, out = 0;
-  assert(conn->send(&v, sizeof v, &out, sizeof out, 1'000'000'000) == 0);
-  assert(out == 42);
+  CHECK(conn->send(&v, sizeof v, &out, sizeof out, 1'000'000'000) == 0);
+  CHECK(out == 42);
   server.join();
 
   // 3. A send to a server that never replies must fail with ETIMEDOUT, not hang.
   t0 = rt::mono_ns();
   long st = conn->send(&v, sizeof v, &out, sizeof out, 100'000'000);
-  assert(st == -1 && errno == ETIMEDOUT);
-  assert(rt::ms_since(t0) < 1000);
+  CHECK(st == -1 && errno == ETIMEDOUT);
+  CHECK(rt::ms_since(t0) < 1000);
 
   // 4. Latency statistics: percentiles and deadline misses.
   rt::LatencyStats s(10.0);
   for (int i = 1; i <= 100; ++i) s.add(i * 0.2);  // 0.2 .. 20 ms
   auto sum = s.summary();
-  assert(sum.count == 100 && sum.misses == 50);
-  assert(sum.p95_ms > 18.9 && sum.p95_ms < 19.1);
+  CHECK(sum.count == 100 && sum.misses == 50);
+  CHECK(sum.p95_ms > 18.9 && sum.p95_ms < 19.1);
 
   std::printf("test_ipc: all checks passed (native QNX IPC: %s)\n", ipc::native_qnx() ? "yes" : "no, POSIX fallback");
   return 0;
