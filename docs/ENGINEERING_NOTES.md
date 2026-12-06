@@ -240,7 +240,19 @@ Windows laptop, whose host can pause a virtual CPU while the load keeps both of 
 A kernel trace of this condition (`qnx/eclipse.sh trace`) would tell the two apart; that
 trace has not been recorded yet.
 
-**What it means.** The scheduling claim held: no thread below Shield delayed it. The
-remaining risk is the margin between "timer due" and "command out", which belongs to the
-platform. A real flight computer would measure that jitter on its own hardware and size the
-guard from it.
+**Fix.** The guard is now 20 ms: Shield decides at 130 ms. Planning normally takes about
+1.6 ms, so the planner loses nothing in practice. The overload conditions were re-run on QNX
+with the new guard (the 10 ms runs are kept in the report, labelled):
+
+| Condition (QNX 8.0, 2,870 decisions) | Guard 10 ms: worst / late | Guard 20 ms: worst / late |
+|---|---|---|
+| CPU overload | 104.7 ms / 0 | 100.2 ms / 0 |
+| CPU overload, planner without CPU budget | 153.9 ms / 4 | 142.0 ms / **0** |
+
+All five flight test suites still pass on QNX; the silent-planner fallback now comes at about
+131 ms.
+
+**What it means.** The scheduling claim held in both runs: no thread below Shield delayed it.
+The guard is a platform property, not a constant: it must cover the target's own delay from
+"timer due" to "command out". This one is sized from a virtual machine on a laptop; a real
+flight computer would measure that jitter on its own hardware and size the guard from it.

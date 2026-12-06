@@ -48,17 +48,19 @@ restarted, and Core runs under `SCHED_SPORADIC`.
 **The deadline, Linux vs QNX** ([TIMING.md](docs/TIMING.md)): 2,870 Shield decisions per
 row, deadline 150 ms.
 
-| Condition | Linux: worst / late | QNX 8.0: worst / late |
-|---|---|---|
-| No load | 4.9 ms / 0 | 9.5 ms / 0 |
-| CPU overload (planner keeps its sporadic budget) | 122.4 ms / 0 | 104.7 ms / 0 |
-| CPU overload, planner without CPU budget | 160.9 ms / **260** | 153.9 ms / **4** |
+| Condition | Linux: worst / late | QNX 8.0: worst / late | QNX 8.0, 20 ms guard: worst / late |
+|---|---|---|---|
+| No load | 4.9 ms / 0 | 9.5 ms / 0 | not re-run |
+| CPU overload (planner keeps its sporadic budget) | 122.4 ms / 0 | 104.7 ms / 0 | 100.2 ms / 0 |
+| CPU overload, planner without CPU budget | 160.9 ms / **260** | 153.9 ms / **4** | 142.0 ms / **0** |
 
-In the last row the planner is starved, so Shield waits until its 140 ms cut-off and then
-commands on its own; that is the hardest case. QNX cut the misses from 260 to 4, but not to
-zero: in those 4 decisions the time from Shield's 140 ms timer to its command exceeded the
-10 ms guard ([ENGINEERING_NOTES.md](docs/ENGINEERING_NOTES.md) §12). The QNX target is a
-virtual machine on a Windows laptop, so part of that delay may come from the host.
+In the last row the planner is starved, so Shield gives up waiting at its decision point and
+commands on its own; that is the hardest case. With Shield deciding 10 ms before the deadline,
+QNX cut the misses from 260 (Linux) to 4. The QNX data showed why the last 4 remained: the time
+from Shield's timer to its command reached 13.9 ms, more than the 10 ms guard. With a 20 ms
+guard, sized from that measurement, QNX met every deadline, with 8 ms to spare
+([ENGINEERING_NOTES.md](docs/ENGINEERING_NOTES.md) §12). The QNX target is a virtual machine on
+a Windows laptop; real flight hardware would size the guard from its own measured jitter.
 
 **What broke on the way, and why**: [ENGINEERING_NOTES.md](docs/ENGINEERING_NOTES.md), 12
 lessons from testing; the last three could only show up on QNX.
