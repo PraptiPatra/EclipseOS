@@ -211,6 +211,8 @@ cmd_timing() {
   "$PY" -m eclipse_lab.timing run --host "$ip" --out "$REPO/results/timing/qnx.json" --seeds "${1:-1-5}"
   "$PY" -m eclipse_lab.timing compare "$REPO/results/timing/linux.json" "$REPO/results/timing/qnx.json" \
         --out "$REPO/results/timing" --report "$REPO/docs/TIMING.md"
+  say "results (also in docs/TIMING.md):"
+  grep '^| ' "$REPO/docs/TIMING.md"
 }
 
 cmd_trace() {
