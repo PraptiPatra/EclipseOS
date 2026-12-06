@@ -68,7 +68,10 @@ def run(build: str | None, host: str | None, out: Path, seeds: list[int], condit
             for seed in seeds:
                 if seed in rec["seeds"]:
                     continue
-                extra = [FaultEvent("cpu_overload", 60.0, None, float(spec["overload"]))] if spec["overload"] else None
+                # overload from minute 1 to 2 minutes before the end: the stack must be idle again
+                # when it is stopped (on QNX the remote shell runs below the load's priority)
+                extra = ([FaultEvent("cpu_overload", 60.0, 572 * 60.0, float(spec["overload"]))]
+                         if spec["overload"] else None)
                 t0 = time.time()
                 r = run_mission(link, "nominal", seed, FlightConfig(controller="predictive"), keep_plans=False,
                                 extra_faults=extra)

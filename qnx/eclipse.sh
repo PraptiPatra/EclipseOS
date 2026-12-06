@@ -207,6 +207,15 @@ cmd_fly() {
 
 cmd_timing() {
   local ip; ip=$(target_ip)
+  # The twin reaches the gateway over TCP, i.e. through QNX's network stack (io-sock), whose
+  # packet threads run at priority 21 by default: below the injected load (30), so overload
+  # would cut the link. On a spacecraft the comm link sits above background work; put
+  # io-sock at 41 (above load 30 and Core, below Shield 50).
+  if on_target "sysctl -w qnx.priority=41" >/dev/null 2>&1; then
+    say "io-sock packet threads now at priority $(on_target 'sysctl -n qnx.priority' | tr -d '[:space:]')"
+  else
+    say "warning: could not raise io-sock priority (sysctl qnx.priority); the overload may cut the link"
+  fi
   cd "$REPO/ground"
   "$PY" -m eclipse_lab.timing run --host "$ip" --out "$REPO/results/timing/qnx.json" --seeds "${1:-1-5}"
   "$PY" -m eclipse_lab.timing compare "$REPO/results/timing/linux.json" "$REPO/results/timing/qnx.json" \
