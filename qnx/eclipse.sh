@@ -15,6 +15,8 @@
 #   qnx/eclipse.sh timing-guard20    rebuild, then re-run the overload conditions (20 ms guard)
 #   qnx/eclipse.sh trace [secs]      record a kernel event trace during a mission
 #   qnx/eclipse.sh devfs             live demo of /dev/eclipse (status, events, fault injection)
+#   qnx/eclipse.sh codelab           run the codelab's /dev/counter example on the target
+#   qnx/eclipse.sh demo              codelab + devfs
 #   qnx/eclipse.sh vm-start          boot the existing target again (no rebuild)
 #   qnx/eclipse.sh vm-stop           shut the target down
 #
@@ -127,7 +129,7 @@ cmd_deploy() {
 kill_leftovers() {
   # A test or stack left running (e.g. after Ctrl+C) still owns its QNX service names and
   # would make the next run fail; clear everything EclipseOS first.
-  on_target "for n in test_ipc test_shield test_planner test_devfs test_shield_process test_core_process \
+  on_target "for n in test_ipc test_shield test_planner test_devfs test_shield_process test_core_process counter_resmgr \
              eclipse_launcher eclipse_core eclipse_shield eclipse_gateway eclipse_load; do \
              slay -f -Q -s KILL \$n 2>/dev/null; done; \
              rm -f /var/dumps/*.core /tmp/*.core /data/home/root/*.core \$HOME/*.core; true"
@@ -300,6 +302,18 @@ cmd_devfs() {
   cmd_stop >/dev/null
 }
 
+cmd_codelab() {
+  # The codelab's /dev/counter example, step by step on the target.
+  say "./counter_resmgr &"
+  on_target "cd $BINDIR && (nohup ./counter_resmgr > /tmp/counter.log 2>&1 < /dev/null &) ; sleep 1; cat /tmp/counter.log"
+  for c in "ls -l /dev/counter" "cat /dev/counter" "echo 5 > /dev/counter" "echo 37 > /dev/counter" "cat /dev/counter"; do
+    say "$c"; on_target "$c"
+  done
+  say "echo hello > /dev/counter   (refused: not a number)"
+  on_target "echo hello > /dev/counter" || true
+  on_target "slay -f counter_resmgr" >/dev/null 2>&1 || true
+}
+
 cmd_vm_stop() { sdp_env; (cd "$VM_DIR" && mkqnximage --stop); rm -f "$VM_DIR/target_ip"; say "target stopped"; }
 
 case "${1:-}" in
@@ -319,7 +333,9 @@ case "${1:-}" in
                   TIMING_LABEL="guard 20 ms" cmd_timing "$@" ;;
   vm-stop) cmd_vm_stop ;;
   devfs) cmd_devfs ;;
+  codelab) cmd_codelab ;;
+  demo) cmd_codelab; cmd_devfs ;;
   all) cmd_build; cmd_vm; cmd_deploy; cmd_test; cmd_info ;;
   check) cmd_build; vm_running || boot_vm; cmd_deploy; cmd_test; cmd_info ;;
-  *) sed -n '2,23p' "$0"; exit 1 ;;
+  *) sed -n '2,25p' "$0"; exit 1 ;;
 esac

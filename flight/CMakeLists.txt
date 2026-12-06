@@ -74,3 +74,9 @@ target_link_libraries(eclipse_layout eclipse_common)
 install(TARGETS eclipse_gateway eclipse_shield eclipse_core eclipse_launcher eclipse_load eclipse_layout
         test_ipc test_shield test_planner test_devfs test_shield_process test_core_process
         RUNTIME DESTINATION bin)
+
+# The codelab's standalone example (QNX only: it uses the resource-manager library).
+if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
+  add_executable(counter_resmgr ../codelab/counter_resmgr.cpp)
+  install(TARGETS counter_resmgr RUNTIME DESTINATION bin)
+endif()
