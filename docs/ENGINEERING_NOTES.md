@@ -186,3 +186,30 @@ EclipseOS server is now explicit: **always answer an unblock pulse**.
 - Core caps its crash dump at 1 MB (`RLIMIT_CORE`), so a crash costs milliseconds of
   dumping, not seconds, before a restart.
 
+
+## 11. The overload cut the radio link, not the planner
+
+**Symptom.** The first QNX deadline benchmark ran cleanly with no load: 2,870 Shield
+decisions, worst 9.5 ms against the 150 ms deadline. The moment the CPU overload started
+(4 busy threads at priority 30 on the VM's 2 CPUs), the simulator lost the flight computer
+(`No route to host`). The VM stayed unreachable, even for ssh, until it was restarted.
+
+**Cause.** On QNX, networking is not part of the kernel. The TCP/IP stack, `io-sock`, is an
+ordinary process whose threads run at priority **21** by default. The injected load runs at
+30, so `io-sock` got no CPU at all: no packets in, no packets out. The flight software itself
+was fine; its link to the outside world was starved. Linux runs networking inside the kernel
+(soft interrupts), so the same overload never touched the link there.
+
+This is a priority-assignment bug, not an OS bug, and a spacecraft has the same one in
+waiting: the path to the radio must sit above any background work that can run away.
+
+**Fix.** Before the benchmark, the run script raises `io-sock` to priority **41**: above the
+load (30) and the planner's sporadic budget (35), below Shield (50). It checks the result with
+`pidin` on the target and refuses to start the overload if the change did not take, rather
+than freeze the VM again. QNX documents the `io-sock` priority (`qnx.priority`) as a startup
+tunable, so a running `io-sock` may refuse a live change; the script then re-prioritises the
+running process. The overload also ends before the mission does, so a run can always finish.
+
+**Rule.** Every EclipseOS priority is now chosen with the whole system in view, not only the
+flight processes: Shield 50 > gateway 40 / network stack 41 > planner budget 35 > background
+load 30 > planner 20.

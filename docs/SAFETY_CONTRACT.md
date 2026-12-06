@@ -111,6 +111,9 @@ last command. Comparing missions with and without Shield measures what Shield is
 ## Assumptions
 
 - The gateway and the IPC channels between gateway and Shield remain functional.
+- Everything on the path to the radio (on QNX: the network stack `io-sock`, priority 41 in
+  EclipseOS) runs above any background work that can run away (the injected load runs at 30).
+  QNX's default for `io-sock` is 21; see ENGINEERING_NOTES §11.
 - The onboard prediction model is approximately right over one control step (one minute).
 - Fault detection relies on persistence; faults faster than a few control steps may act before
   they are detected — Shield's per-step rules are the backstop for that window.
