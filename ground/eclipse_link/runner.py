@@ -344,8 +344,16 @@ class RemoteStack:
     def __init__(self, host: str, port: int = 7700, user: str = "root", bindir: str = "/data/eclipse/bin",
                  env: dict | None = None, ssh_opts: list[str] | None = None, log: str = "/tmp/eclipse_stack.log"):
         self.host, self.port, self.bindir = host, port, bindir
-        self.ssh = ["ssh", *(ssh_opts or ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
-                                          "-o", "ConnectTimeout=10"]), f"{user}@{host}"]
+        if ssh_opts is None:
+            ssh_opts = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10"]
+            # the key and known-hosts file that qnx/eclipse.sh sets up for the QEMU target
+            key = Path(os.environ.get("ECLIPSE_SSH_KEY", Path.home() / ".ssh" / "eclipse_qnx"))
+            if key.exists():
+                ssh_opts += ["-i", str(key)]
+            kh = Path(os.environ.get("ECLIPSE_VM_DIR", Path.home() / "eclipse-qnx-vm")) / "known_hosts"
+            if kh.exists():
+                ssh_opts += ["-o", f"UserKnownHostsFile={kh}"]
+        self.ssh = ["ssh", *ssh_opts, f"{user}@{host}"]
         self.stop(quiet=True)  # nothing left over from an earlier run
         envs = " ".join(f"{k}={shlex.quote(str(v))}" for k, v in (env or {}).items())
         cmd = (f"{envs} nohup {bindir}/eclipse_launcher --bindir {bindir} --port {port} "
