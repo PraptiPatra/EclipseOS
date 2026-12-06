@@ -14,6 +14,7 @@ import { Echo } from "./echo";
 import { Sfx } from "./sfx";
 import { LabView, catalogHtml, traceHtml, stripHtml } from "./lab";
 import { QnxView, qnxHtml } from "./qnx";
+import { LiveLab, outHtml, stripHtml as liveStripHtml } from "../live/view";
 import { Payload, markReceived, type Scene } from "../imagery/payload";
 import { Feed } from "../imagery/feed";
 import { Viewer } from "../imagery/viewer";
@@ -61,6 +62,9 @@ export class Hud {
   private before: { speed: number; cam: CameraMode; battery: number; tempC: number } | null = null;
   readonly echo = new Echo();
   readonly sfx = new Sfx();
+  private live!: LiveLab;
+  private labMode: "guided" | "custom" = "guided";
+  private liveBefore: { battery: number; tempC: number } | null = null;
   private greeted = new Set<string>();
   private q = <T extends HTMLElement = HTMLElement>(s: string) => this.root.querySelector(s) as T;
 
@@ -84,6 +88,35 @@ export class Hud {
     };
     this.lab = new LabView(this.engine, root);
     this.qnx = new QnxView(root);
+    root.dataset.labmode = "guided";
+    // Custom Run: the real flight software flies the mission; its output drives the satellite and the alerts
+    this.live = new LiveLab(root, {
+      start: () => {
+        if (this.engine.active) this.resetFault();
+        const f = this.flight;
+        this.liveBefore ??= { battery: f.battery, tempC: f.tempC };
+        f.scripted = true;
+      },
+      row: (r) => {
+        const f = this.flight;
+        f.battery = Math.max(0.005, r.soc_true / 100);
+        f.tempC = r.temp_true;
+        f.mode = (["NOMINAL", "DEGRADED", "SAFE"].includes(r.mode ?? "") ? r.mode : "NOMINAL") as typeof f.mode;
+        f.decidedBy = r.source.startsWith("shield") ? "shield" : r.source === "core_approved" ? "planner" : "none";
+        f.planner = r.planner_alive === false ? "hung" : "ok";
+        f.shieldOn = r.source !== "unchecked";
+        f.command = r.action;
+        if (r.e2e_ms !== undefined) { f.decisionMs.push(r.e2e_ms); if (f.decisionMs.length > 60) f.decisionMs.shift(); }
+      },
+      fault: (spec) => this.sfx.play(spec.sfx, { cooldown: 0.5 }),
+      detected: () => this.sfx.play("detect", { cooldown: 1.5 }),
+      end: (s) => {
+        this.restoreLive();
+        this.sfx.play(Number(s.brownout_min) > 0 ? "loss" : "recover", { cooldown: 0 });
+        this.echo.say("custom.done");
+      },
+      say: (k) => { this.echo.stop(); this.echo.say(k); },
+    });
     // ECHO narrates: the intro, every step, the outcome. The engine waits for it between steps.
     const tag = () => `${this.engine.active!.id}.${this.engine.protectedMode ? "p" : "u"}`;
     this.engine.gate = () => this.echo.busy;
@@ -221,6 +254,7 @@ export class Hud {
         <div class="archive" id="archive"><p class="empty">Scenes appear here once they are downlinked to a ground station.</p></div>
       </section>
       ${traceHtml()}
+      ${outHtml()}
     </aside>
 
     <footer class="dock">
@@ -234,6 +268,7 @@ export class Hud {
         </div>
       </div>
       ${stripHtml()}
+      ${liveStripHtml()}
       <div class="events" id="events" aria-live="polite"></div>
     </footer>
     ${qnxHtml()}`;
@@ -263,6 +298,8 @@ export class Hud {
     });
     this.root.addEventListener("click", (e) => {
       const t = e.target as HTMLElement;
+      const lm = t.closest<HTMLElement>("[data-labmode]");
+      if (lm) this.setLabMode(lm.dataset.labmode as "guided" | "custom");
       const v = t.closest<HTMLElement>("[data-view]");
       if (v) this.setView(v.dataset.view as "flight" | "lab" | "qnx");
       const go = t.closest<HTMLElement>("[data-goto]");
@@ -320,6 +357,30 @@ export class Hud {
     else if (!this.greeted.has(v) && !this.engine.active) { this.greeted.add(v); this.echo.stop(); this.echo.say(`${v}.hello`); }
   }
 
+  private setLabMode(m: "guided" | "custom"): void {
+    if (m === this.labMode) return;
+    this.labMode = m;
+    this.root.dataset.labmode = m;
+    this.root.querySelectorAll<HTMLElement>("[data-labmode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.labmode === m)));
+    if (m === "custom") {
+      if (this.engine.active) this.resetFault();
+      this.echo.stop();
+      if (!this.greeted.has("custom")) { this.greeted.add("custom"); this.echo.say("custom.hello"); }
+      void this.live.refresh();
+    } else {
+      this.live.stop();
+      this.restoreLive();
+    }
+  }
+
+  private restoreLive(): void {
+    const f = this.flight, b = this.liveBefore;
+    if (!b) return;
+    f.scripted = false; f.battery = b.battery; f.tempC = b.tempC;
+    f.mode = "NOMINAL"; f.decidedBy = "planner"; f.planner = "ok"; f.shieldOn = true; f.command = "IMAGE";
+    this.liveBefore = null;
+  }
+
   private setProt(p: boolean): void {
     this.prot = p;
     this.root.querySelectorAll<HTMLElement>("[data-prot]").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.prot === "1") === p)));
@@ -327,6 +388,7 @@ export class Hud {
 
   /** Inject an anomaly: slow time down, frame the satellite, let the engine drive the state. */
   startFault(id: string, prot: boolean): void {
+    if (this.labMode === "custom") this.setLabMode("guided");
     if (this.engine.active && !this.engine.settled) this.restoreBefore(false);
     const f = this.flight;
     // remember normal flight only once: a "compare" or "run again" must not record the 2x slow motion as normal
@@ -507,7 +569,9 @@ export class Hud {
     this.lastSimMs = simMs;
     const metMin = this.met();
     const inShadow = s.sunlit < 0.5;
-    this.echo.idle = this.view === "lab"
+    this.echo.idle = this.view === "lab" && this.labMode === "custom"
+      ? (this.live.running ? { label: "MONITORING", prompt: "" } : { label: "SET YOUR NUMBERS", prompt: "Choose failures and numbers on the left, then press RUN." })
+      : this.view === "lab"
       ? (this.engine.running ? { label: "MONITORING", prompt: "" } : { label: "SELECT AN ANOMALY", prompt: "Select an anomaly on the left to begin." })
       : this.view === "qnx" ? { label: "READY", prompt: "Press TRY IT on any feature to see it in action." }
       : { label: "READY", prompt: "Open the Anomaly Lab at the top to break something." };
@@ -518,7 +582,8 @@ export class Hud {
     const dtReal = this.lastNow ? Math.min(0.1, (nowMs - this.lastNow) / 1000) : 0;
     this.lastNow = nowMs;
     const fe = this.applyFault(dtReal, inShadow);
-    if (!fe) this.alert.set(0);
+    this.live.update(dtReal, nowMs);
+    if (!fe) this.alert.set(this.live.alert.level, this.live.alert.text || undefined);
 
     // flight model, one control step per mission minute
     const m = Math.floor(metMin);

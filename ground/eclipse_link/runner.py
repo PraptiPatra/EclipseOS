@@ -137,8 +137,9 @@ _context_version = 0
 
 def run_mission(link: FlightLink, scenario: str, seed: int, flight_cfg: P.FlightConfig | None = None,
                 cfg=None, mission=None, tle=None, pace_ms: float = 0.0, cmd_timeout_s: float = 2.0,
-                on_step=None, keep_plans: bool = True, extra_faults=None) -> MissionResult:
-    """Run one complete mission. ``on_step(row)`` is called after every control step.
+                on_step=None, keep_plans: bool = True, extra_faults=None, on_event=None) -> MissionResult:
+    """Run one complete mission. ``on_step(row)`` is called after every control step and
+    ``on_event(event)`` for every flight-software event as it arrives.
     ``extra_faults`` (FaultEvent list) are added to the scenario's own faults."""
     global _context_version
     flight_cfg = flight_cfg or P.FlightConfig()
@@ -184,6 +185,8 @@ def run_mission(link: FlightLink, scenario: str, seed: int, flight_cfg: P.Flight
                 overload_on = {P.FlightFault.CPU_OVERLOAD: True, P.FlightFault.CLEAR_OVERLOAD: False}.get(kind, overload_on)
                 res.events.append({"step": step + 1, "t": sc.t, "code": "fault_injected", "source": "twin",
                                    "task_id": 0, "text": f"flight fault {kind} injected"})
+                if on_event:
+                    on_event(res.events[-1])
             step += 1
             meas = sc.measure()
             t_send = time.monotonic()
@@ -206,6 +209,8 @@ def run_mission(link: FlightLink, scenario: str, seed: int, flight_cfg: P.Flight
                     e = P.unpack_event(payload)
                     e["t"] = sc.t
                     res.events.append(e)
+                    if on_event:
+                        on_event(e)
                 elif ftype == P.FrameType.RUNTIME:
                     r = P.unpack_runtime(payload)
                     r["t"] = sc.t

@@ -154,5 +154,10 @@
  "inversion.u.3": "50172b3ebc9a",
  "inversion.u.4": "9079d51a6640",
  "inversion.u.end": "bd5079db65c0",
- "flight.hello": "a1c5aa019766"
+ "flight.hello": "a1c5aa019766",
+ "custom.hello": "7c1c9c26b421",
+ "custom.qnx": "b5d16a3651ee",
+ "custom.linux": "a0b1f7b23d87",
+ "custom.recorded": "c6666deed5b8",
+ "custom.done": "d085bb748ea4"
 }
