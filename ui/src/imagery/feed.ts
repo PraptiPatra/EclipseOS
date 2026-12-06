@@ -11,6 +11,7 @@ export interface FeedInput {
   imaging: boolean;     // payload is recording
   t: Date;
   altKm: number;
+  noise?: number;       // 0..1 sensor/driver failure: static
 }
 
 export class Feed {
@@ -72,6 +73,23 @@ export class Feed {
       ctx.fillStyle = `rgba(0,0,0,${(1 - k).toFixed(3)})`;
       ctx.fillRect(0, 0, w, h);
       if (twilight) { ctx.fillStyle = "rgba(255,120,40,0.08)"; ctx.fillRect(0, 0, w, h); }
+    }
+    if (f.noise && f.noise > 0) {
+      // no data from the sensor: static and dropped lines
+      const img = ctx.getImageData(0, 0, w, h);
+      const d = img.data;
+      for (let i = 0; i < d.length; i += 4) {
+        if (Math.random() < f.noise) { const v = Math.random() * 200; d[i] = d[i + 1] = d[i + 2] = v; }
+      }
+      ctx.putImageData(img, 0, 0);
+      ctx.fillStyle = "rgba(0,0,0,0.5)";
+      for (let k = 0; k < 6; k++) ctx.fillRect(0, Math.random() * h, w, 2 + Math.random() * 10);
+      if (f.noise > 0.8) {
+        ctx.fillStyle = "rgba(10,10,10,0.75)"; ctx.fillRect(w / 2 - 90 * (w / this.el.clientWidth), h / 2 - 16 * (w / this.el.clientWidth), 180 * (w / this.el.clientWidth), 32 * (w / this.el.clientWidth));
+        ctx.fillStyle = "#ff5d5d"; ctx.font = `${12 * (w / this.el.clientWidth)}px "IBM Plex Mono", monospace`; ctx.textAlign = "center";
+        ctx.fillText("NO SIGNAL · /dev/imager", w / 2, h / 2 + 4 * (w / this.el.clientWidth));
+        ctx.textAlign = "left";
+      }
     }
     this.overlay(f, night, w, h);
   }

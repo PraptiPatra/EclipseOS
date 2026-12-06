@@ -136,6 +136,8 @@ export interface Satellite {
   object: THREE.Group;
   trackSun(sunWorld: THREE.Vector3): void;
   setSunlight(f: number): void;
+  /** Failure visuals: shorted strings on the -X wing (0..1), heat glow (0..1), time for flicker. */
+  setFx(wingDamage: number, heat: number, time: number): void;
 }
 
 export function createSatellite(): Satellite {
@@ -161,6 +163,7 @@ export function createSatellite(): Satellite {
   const white = std({ color: 0xd9dcdf, metalness: 0, roughness: 0.55 });
   const radiator = std({ map: radiatorTiles(), metalness: 0.85, roughness: 0.12 });
   const cells = std({ map: solarCells(), metalness: 0.4, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.08 });
+  const cellsB = std({ map: cells.map, metalness: 0.4, roughness: 0.18, clearcoat: 1, clearcoatRoughness: 0.08 }); // -X wing
   const back = std({ map: panelBack(), metalness: 0.3, roughness: 0.7 });
   const glass = std({ color: 0x0b1630, metalness: 1, roughness: 0.04, clearcoat: 1 });
 
@@ -226,7 +229,8 @@ export function createSatellite(): Satellite {
     for (const z of [0.35, -0.35]) add(new THREE.CylinderGeometry(0.014, 0.014, 0.5, 8), alu, [0.28 * side, 0, z * 0.5], [0, -Math.sign(z) * side * 0.6, Math.PI / 2], wing);
     for (let i = 0; i < 3; i++) {
       const cx = (1.06 + i * 1.02) * side;
-      add(panelGeo, [back, back, cells, back, back, back] as unknown as THREE.Material, [cx, 0, 0], undefined, wing);
+      const c = side < 0 && i > 0 ? cellsB : cells;
+      add(panelGeo, [back, back, c, back, back, back] as unknown as THREE.Material, [cx, 0, 0], undefined, wing);
       for (const z of [0.75, -0.75]) add(frameGeoL, alu, [cx, 0, z], undefined, wing);
       for (const dx of [0.49, -0.49]) add(frameGeoW, alu, [cx + dx, 0, 0], undefined, wing);
       for (const z of [0.5, -0.5]) add(new THREE.CylinderGeometry(0.018, 0.018, 0.08, 10), alu, [cx - 0.51 * side, 0, z], [Math.PI / 2, 0, 0], wing);
@@ -244,6 +248,16 @@ export function createSatellite(): Satellite {
       tmp.copy(sunWorld).applyQuaternion(inv);
       const angle = Math.atan2(tmp.z, tmp.y);
       for (const w of wings) w.rotation.x = angle;
+    },
+    setFx(wingDamage, heat, time) {
+      const d = wingDamage;
+      cellsB.color.setRGB(1 - 0.75 * d, 1 - 0.85 * d, 1 - 0.85 * d);
+      const flick = d > 0 ? 0.6 + 0.4 * Math.sin(time * 9) * Math.sin(time * 23) : 0;
+      cellsB.emissive.setRGB(0.9 * d * flick, 0.08 * d * flick, 0.02 * d);
+      for (const m of [gold, blackMli, radiator]) {
+        m.emissive.setRGB(1.0 * heat, 0.32 * heat, 0.06 * heat);
+        m.emissiveIntensity = 1.4 * heat * (0.85 + 0.15 * Math.sin(time * 3));
+      }
     },
     setSunlight(f) {
       for (const m of mats) m.envMapIntensity = 0.06 + 0.94 * f;

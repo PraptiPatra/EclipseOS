@@ -29,6 +29,17 @@ export interface WorldState {
   betaDeg: number;            // Sun angle to the orbit plane
 }
 
+/** Failure visuals driven by the anomaly engine. */
+export interface WorldFx {
+  attErrDeg: number;   // extra rotation of the satellite away from its commanded attitude
+  jitterDeg: number;
+  wingDamage: number;
+  heat: number;
+  flash: number;       // radiation hit
+  glare: number;
+  link: "ok" | "lost";
+}
+
 export class World {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -46,6 +57,12 @@ export class World {
   readonly satVel = new THREE.Vector3();
   readonly sun = new THREE.Vector3();
   mode: CameraMode = "track";
+  readonly fx: WorldFx = { attErrDeg: 0, jitterDeg: 0, wingDamage: 0, heat: 0, flash: 0, glare: 0, link: "ok" };
+  private fxAxis = new THREE.Vector3(0.42, 0.85, 0.31).normalize();
+  private fxTime = 0;
+  private hit: THREE.Sprite;
+  private streak: THREE.Line;
+  private beam: THREE.Line;
 
   private post: Post;
   private controls: OrbitControls;
@@ -85,6 +102,32 @@ export class World {
     this.sat = createSatellite();
     this.scene.add(this.sat.object);
     this.layers = new Layers(this.scene, this.earth.spin, this.orbit);
+
+    // radiation hit: a flash on the satellite and the track of the particle through it
+    const glow = (() => {
+      const c = document.createElement("canvas");
+      c.width = c.height = 128;
+      const g = c.getContext("2d")!;
+      const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+      grd.addColorStop(0, "rgba(255,255,255,1)");
+      grd.addColorStop(0.15, "rgba(190,170,255,0.9)");
+      grd.addColorStop(1, "rgba(120,80,255,0)");
+      g.fillStyle = grd;
+      g.fillRect(0, 0, 128, 128);
+      return new THREE.CanvasTexture(c);
+    })();
+    this.hit = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, depthTest: false }));
+    this.hit.visible = false;
+    this.hit.renderOrder = 10;
+    this.streak = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+      new THREE.LineBasicMaterial({ color: 0xc8b8ff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.streak.frustumCulled = false;
+    this.streak.visible = false;
+    // radio link to the ground station in contact
+    this.beam = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+      new THREE.LineDashedMaterial({ color: 0x5af0aa, transparent: true, opacity: 0.7, dashSize: 0.01, gapSize: 0.006, depthWrite: false }));
+    this.beam.frustumCulled = false;
+    this.scene.add(this.hit, this.streak, this.beam);
 
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
@@ -187,8 +230,32 @@ export class World {
     const z = this.satPos.clone().negate().normalize();
     const y = new THREE.Vector3().crossVectors(z, nrm).normalize();
     this.sat.object.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(nrm, y, z));
+    this.fxTime += dt;
+    const fx = this.fx;
+    if (fx.attErrDeg || fx.jitterDeg) {
+      const j = fx.jitterDeg;
+      const ang = THREE.MathUtils.degToRad(fx.attErrDeg + (Math.random() - 0.5) * j);
+      // the error axis wanders a little so large errors look like a tumble, not a fixed tilt
+      const axis = this.fxAxis.clone().applyAxisAngle(new THREE.Vector3(0, 0, 1), fx.attErrDeg * 0.004).normalize();
+      this.sat.object.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(axis, ang));
+    }
     this.sat.object.position.copy(this.satPos);
     this.sat.trackSun(this.sun);
+    this.sat.setFx(fx.wingDamage, fx.heat, this.fxTime);
+    this.post.setGlare(fx.glare);
+    this.hit.visible = fx.flash > 0.01;
+    this.streak.visible = fx.flash > 0.01;
+    if (this.hit.visible) {
+      const sc = SAT_SCALE[this.mode] * 6 * (0.4 + fx.flash);
+      this.hit.position.copy(this.satPos);
+      this.hit.scale.setScalar(sc);
+      (this.hit.material as THREE.SpriteMaterial).opacity = fx.flash;
+      if (fx.flash > 0.97) {
+        const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+        this.streak.geometry.setFromPoints([this.satPos.clone().addScaledVector(dir, -0.4), this.satPos.clone().addScaledVector(dir, 0.4)]);
+      }
+      (this.streak.material as THREE.LineBasicMaterial).opacity = fx.flash;
+    }
     this.sat.setSunlight(lit);
     this.scene.environmentIntensity = 0.03 + 0.42 * lit;
     this.sunLight.position.copy(this.satPos).addScaledVector(this.sun, 5);
@@ -212,6 +279,16 @@ export class World {
       }
     }
     s.bestContact = s.contacts.sort((a, b) => b.elevation - a.elevation)[0] ?? null;
+    if (s.bestContact) {
+      const g = this.layers.stationScene(s.bestContact.index);
+      this.beam.geometry.setFromPoints([this.satPos, g]);
+      this.beam.computeLineDistances();
+      const m = this.beam.material as THREE.LineDashedMaterial;
+      const lost = this.fx.link === "lost";
+      m.color.set(lost ? 0xff5d5d : 0x5af0aa);
+      m.opacity = lost ? (Math.random() < 0.5 ? 0.1 : 0.5) : 0.75;
+      this.beam.visible = true;
+    } else this.beam.visible = false;
 
     // next shadow boundary (searched every few frames of sim time)
     if (Math.abs(date.getTime() - this.eventsAt) > 15000) {
