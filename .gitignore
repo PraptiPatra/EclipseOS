@@ -11,3 +11,6 @@ results/runs/
 .DS_Store
 *.egg-info/
 results/experiments/*/histories/
+flight/build-qnx-*/
+qnx/stage/
+results/traces/*.kev
