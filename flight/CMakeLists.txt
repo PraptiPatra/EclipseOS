@@ -18,7 +18,9 @@ add_library(eclipse_common STATIC
   src/fdir.cpp
   src/shield.cpp
   src/planner.cpp
-  src/calibrator.cpp)
+  src/calibrator.cpp
+  src/devfs.cpp
+  src/devfs_qnx.cpp)
 target_include_directories(eclipse_common PUBLIC include)
 if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
   # QNX: threads and message passing are in libc; BSD sockets (gateway) are in libsocket.
@@ -35,6 +37,10 @@ add_test(NAME ipc COMMAND test_ipc)
 add_executable(test_shield tests/test_shield.cpp)
 target_link_libraries(test_shield eclipse_common)
 add_test(NAME shield COMMAND test_shield)
+
+add_executable(test_devfs tests/test_devfs.cpp)
+target_link_libraries(test_devfs eclipse_common)
+add_test(NAME devfs COMMAND test_devfs)
 
 add_executable(test_planner tests/test_planner.cpp)
 target_link_libraries(test_planner eclipse_common)
@@ -66,5 +72,5 @@ target_link_libraries(eclipse_layout eclipse_common)
 
 # Everything the target needs, for `cmake --install` / the QNX image scripts.
 install(TARGETS eclipse_gateway eclipse_shield eclipse_core eclipse_launcher eclipse_load eclipse_layout
-        test_ipc test_shield test_planner test_shield_process test_core_process
+        test_ipc test_shield test_planner test_devfs test_shield_process test_core_process
         RUNTIME DESTINATION bin)
