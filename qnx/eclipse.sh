@@ -115,7 +115,9 @@ cmd_deploy() {
   [[ -d "$STAGE/bin" ]] || die "nothing to deploy: run '$0 build' first"
   local ip; ip=$(target_ip)
   say "copying $(ls "$STAGE/bin" | wc -l) binaries to root@$ip:$BINDIR"
-  on_target "mkdir -p $BINDIR"
+  # programs still running on the target cannot be overwritten: stop them, then replace
+  kill_leftovers
+  on_target "mkdir -p $BINDIR && rm -f $BINDIR/*"
   scp "${SSH_OPTS[@]}" -q "$STAGE"/bin/* "root@$ip:$BINDIR/"
   on_target "chmod 755 $BINDIR/*"
 }
