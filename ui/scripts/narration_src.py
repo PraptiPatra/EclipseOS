@@ -3,6 +3,7 @@
 import json, pathlib
 
 G = {
+ "flight.hello": "Welcome to EclipseOS mission control. I'm ECHO. You're watching ECLIPSE-1, a satellite flying in real time over the real Earth, with real imagery from its camera. Drag to look around it, and scroll to zoom. When you're ready, open the Anomaly Lab at the top, and select a failure. I'll show you how EclipseOS on QNX keeps the satellite alive.",
  "lab.hello": "Anomaly Lab online. I'm ECHO, your guide. Pick any failure on the left, and I'll walk you through what goes wrong, how EclipseOS on QNX catches it, and what happens to a satellite without that protection. The switch at the top chooses between QNX with Shield, and unprotected.",
  "lab.nominal": "Scenario complete. The satellite is back in normal flight.",
  "lab.abort": "Scenario aborted. Returning to normal flight.",

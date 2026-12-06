@@ -431,10 +431,18 @@ i.qnx { background: var(--accent); }
 .echo.talking .echo-state { color: var(--good); }
 .echo-tog { font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.12em; padding: 2px 8px; background: rgba(111, 227, 255, 0.08); border: 1px solid rgba(111, 227, 255, 0.35); color: var(--accent); border-radius: 2px; cursor: pointer; }
 .echo-tog[aria-pressed="false"] { color: var(--ink3); border-color: var(--line2); background: none; }
-.echo-cap { margin: 4px 0 0; font-size: 13.5px; line-height: 1.45; color: rgba(230, 237, 240, 0.32); min-height: 1.45em; max-height: 4.4em; overflow: hidden; }
+.echo-cap { margin: 4px 0 0; font-size: 13.5px; line-height: 1.45; color: rgba(230, 237, 240, 0.32); min-height: 1.45em; max-height: 4.35em; overflow: hidden; scroll-behavior: smooth; position: relative; }
 .echo-cap span { color: var(--ink); }
 .echo.off { opacity: 0.85; }
 .echo.off .echo-cap { display: none; }
 body[data-view="qnx"] .echo { left: 28px; bottom: 74px; width: min(700px, calc(50vw - 46px)); min-width: 0; transform: translateY(10px); }
 body[data-view="qnx"] .echo.show { transform: none; }
 @media (max-width: 1300px) { .echo { min-width: 0; width: calc(100vw - 700px); } .echo-head small { display: none; } }
+.bootgo { margin-top: 26px; font-family: var(--mono); font-size: 12px; letter-spacing: 0.28em; color: var(--accent); background: rgba(111, 227, 255, 0.06); border: 1px solid rgba(111, 227, 255, 0.45); padding: 13px 22px; border-radius: 2px; cursor: pointer; transition: background 0.2s, box-shadow 0.2s; animation: bootpulse 2.4s ease-in-out infinite; }
+.bootgo:hover { background: rgba(111, 227, 255, 0.14); box-shadow: 0 0 24px rgba(111, 227, 255, 0.25); }
+.bootgo span { display: inline-block; margin-left: 6px; }
+@keyframes bootpulse { 50% { box-shadow: 0 0 22px rgba(111, 227, 255, 0.22); } }
+.boothint { display: block; margin-top: 12px; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.14em; color: var(--ink3); }
+.boot.going .bootgo, .boot.going .boothint { opacity: 0; pointer-events: none; transition: opacity 0.3s; }
+.boot pre:empty { min-height: 0; margin: 0; }
+.echo-cap i { font-style: normal; color: var(--ink2); }

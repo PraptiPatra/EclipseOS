@@ -11,6 +11,8 @@ interface Line { key: string; text: string }
 export class Echo {
   readonly el: HTMLElement;
   enabled = true;
+  /** What ECHO shows while it is not speaking: a short label and a prompt line. */
+  idle = { label: "READY", prompt: "" };
   muted = false;
   private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
@@ -77,6 +79,8 @@ export class Echo {
     } catch { /* no audio: captions only */ }
   }
 
+  get speaking(): boolean { return !!this.cur || this.loading || !!this.queue.length; }
+
   /** Is ECHO still talking (or about to)? The lab waits for it before moving on. */
   get busy(): boolean {
     return this.enabled && (this.loading || !!this.queue.length || performance.now() < this.endsAt);
@@ -92,6 +96,7 @@ export class Echo {
 
   /** Fetch the clips of a scenario ahead of time so there is no gap between lines. */
   preload(prefix: string): void {
+    if (prefix in TEXT) { this.load(prefix); return; }
     for (const k of Object.keys(TEXT)) if (k.startsWith(prefix)) this.load(k);
   }
 
@@ -161,13 +166,26 @@ export class Echo {
     }
     const talking = !!this.cur && now < this.endsAt - 350;
     this.el.classList.toggle("talking", talking);
-    this.state.textContent = !this.enabled ? "OFF" : talking ? (this.muted ? "CAPTIONS" : "SPEAKING") : this.loading ? "…" : "LISTENING";
+    this.state.textContent = !this.enabled ? "OFF" : talking ? (this.muted ? "CAPTIONS" : "SPEAKING") : this.loading ? "…" : this.idle.label;
+    if (!this.cur && !this.loading && !this.queue.length) {
+      const html = this.idle.prompt ? `<i>${this.idle.prompt}</i>` : "";
+      if (this.cap.dataset.h !== html) { this.cap.innerHTML = html; this.cap.dataset.h = html; }
+    }
     if (this.cur) {
       const words = this.cur.text.split(" ");
       const p = Math.min(1, (now - this.startedAt) / Math.max(1, this.endsAt - 350 - this.startedAt));
       const n = Math.ceil(words.length * Math.min(1, p * 1.08 + 0.04));
       const html = `<span>${words.slice(0, n).join(" ")}</span> ${words.slice(n).join(" ")}`;
-      if (this.cap.dataset.h !== html) { this.cap.innerHTML = html; this.cap.dataset.h = html; }
+      if (this.cap.dataset.h !== html) {
+        this.cap.innerHTML = html; this.cap.dataset.h = html;
+        // long lines: keep the word being spoken in view
+        const spoken = this.cap.querySelector("span") as HTMLElement | null;
+        const rects = spoken?.getClientRects();
+        if (rects?.length) {
+          const bottom = rects[rects.length - 1].bottom - this.cap.getBoundingClientRect().top + this.cap.scrollTop;
+          this.cap.scrollTop = Math.max(0, bottom - this.cap.clientHeight);
+        }
+      }
     }
     if (visible) this.drawOrb(now, talking);
   }

@@ -29,7 +29,8 @@ export class FaultEngine {
   start(id: string, prot: boolean): void {
     this.active = SCENARIOS.find((s) => s.id === id) ?? null;
     this.protectedMode = prot;
-    this.t = 0;
+    // start a hair before the fault: while the guide introduces the scenario, the satellite is still nominal
+    this.t = -1e-3;
     this.done = false;
     this.settled = false;
     this.shown = [];
@@ -60,7 +61,7 @@ export class FaultEngine {
     for (const st of this.steps) {
       if (st.at <= this.t && !this.shown.includes(st)) { this.shown.push(st); this.onStep?.(st); }
     }
-    this.eff = sc.effect(Math.min(this.t, this.duration + 0.5), this.protectedMode);
+    this.eff = this.t < 0 ? { alert: 0 } : sc.effect(Math.min(this.t, this.duration + 0.5), this.protectedMode);
     if (!this.done && this.t >= this.duration) {
       this.done = true;
       this.onDone?.();
