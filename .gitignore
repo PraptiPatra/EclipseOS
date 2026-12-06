@@ -14,3 +14,5 @@ results/experiments/*/histories/
 flight/build-qnx-*/
 qnx/stage/
 results/traces/*.kev
+core
+*.core
