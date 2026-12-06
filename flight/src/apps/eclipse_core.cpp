@@ -40,6 +40,9 @@ constexpr int64_t kMs = 1'000'000;
 std::atomic<int64_t> g_last_progress{0};
 std::atomic<bool> g_waiting{true};
 std::atomic<bool> g_hang{false};
+// Address 0, kept in a volatile global so the compiler cannot see (and optimise away) the
+// deliberate null-pointer write used by the crash injection.
+void* volatile g_null_target = nullptr;
 std::atomic<bool> g_stop{false};
 std::atomic<uint32_t> g_loop{0};
 std::atomic<int64_t> g_hb_period_ns{200 * kMs};
@@ -70,7 +73,11 @@ void fault_thread(ipc::Channel* ch) {
       if (r.code == kPulseInjectCrash) {
         rt::log(kWho, "FAULT INJECTION: simulated crash (SIGSEGV)");
         std::signal(SIGSEGV, SIG_DFL);
-        raise(SIGSEGV);
+        // A genuine invalid memory access, like a real defect: the MMU faults and the kernel
+        // delivers SIGSEGV synchronously. (A software raise() is handled differently by QNX's
+        // crash-dump path and is not what a real bug looks like.)
+        *static_cast<volatile int*>(g_null_target) = 1;
+        raise(SIGSEGV);  // not reached
       } else if (r.code == kPulseInjectHang) {
         rt::log(kWho, "FAULT INJECTION: planner will hang in its next cycle");
         g_hang = true;
