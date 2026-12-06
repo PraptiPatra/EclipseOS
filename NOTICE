@@ -34,3 +34,7 @@ ECHO voice guide (ui/public/audio/echo/)
   Narration recorded with ElevenLabs text-to-speech (voice "Daniel", eleven_multilingual_v2),
   under the project's paid ElevenLabs plan, which includes a commercial licence for the output.
   Script: ui/scripts/narration_src.py. Re-record changed lines: ELEVENLABS_API_KEY=... node ui/scripts/voice.mjs
+
+Sound effects (ui/public/audio/sfx/)
+  Generated with the ElevenLabs sound-effects model under the same plan, loudness-matched with ffmpeg.
+  Prompts: ui/scripts/sfx.mjs.

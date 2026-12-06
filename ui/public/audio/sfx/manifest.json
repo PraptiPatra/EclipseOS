@@ -1,0 +1,20 @@
+{
+ "boot": "452a798038b5",
+ "whoosh": "73b706541983",
+ "ambient": "3036fe3327e2",
+ "alarm_warning": "708db67fd034",
+ "alarm_caution": "a71eb631530e",
+ "detect": "ed8e15105330",
+ "recover": "c5be908e7302",
+ "loss": "64add930dba2",
+ "fault.solar": "eb5c29540360",
+ "fault.wheel": "d101dacd856f",
+ "fault.hang": "0b76e44c86d8",
+ "fault.crash": "cc7c91faf7d8",
+ "fault.overload": "a5b9aee7f145",
+ "fault.startracker": "3d83d4cf07b1",
+ "fault.seu": "1bd28bed386e",
+ "fault.thermal": "a9cd1ee0025e",
+ "fault.driver": "f59118e729bb",
+ "fault.inversion": "9a34946dc3f5"
+}

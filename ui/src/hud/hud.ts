@@ -11,6 +11,7 @@ import { FaultEngine } from "../faults/engine";
 import type { Effect } from "../faults/scenarios";
 import { AlertLayer } from "./alert";
 import { Echo } from "./echo";
+import { Sfx } from "./sfx";
 import { LabView, catalogHtml, traceHtml, stripHtml } from "./lab";
 import { QnxView, qnxHtml } from "./qnx";
 import { Payload, markReceived, type Scene } from "../imagery/payload";
@@ -59,6 +60,7 @@ export class Hud {
   private labRate = Number(new URLSearchParams(location.search).get("labrate") ?? 1) || 1;
   private before: { speed: number; cam: CameraMode; battery: number; tempC: number } | null = null;
   readonly echo = new Echo();
+  readonly sfx = new Sfx();
   private greeted = new Set<string>();
   private q = <T extends HTMLElement = HTMLElement>(s: string) => this.root.querySelector(s) as T;
 
@@ -85,6 +87,7 @@ export class Hud {
     // ECHO narrates: the intro, every step, the outcome. The engine waits for it between steps.
     const tag = () => `${this.engine.active!.id}.${this.engine.protectedMode ? "p" : "u"}`;
     this.engine.gate = () => this.echo.busy;
+    this.alert.sfx = this.sfx;
     this.engine.onStart = () => {
       this.echo.stop();
       this.echo.preload(tag() + ".");
@@ -93,6 +96,9 @@ export class Hud {
     this.engine.onStep = (st) => {
       this.flight.log(this.met(), st.text, st.kind === "fail" || st.kind === "fault" ? "warn" : st.kind === "recover" ? "good" : "info");
       this.echo.say(`${tag()}.${this.engine.steps.indexOf(st)}`);
+      // one sound for the moment the failure hits, one when Shield catches it; nothing else per step
+      if (st.kind === "fault") this.sfx.play(`fault.${this.engine.active!.id}`, { cooldown: 0.5 });
+      if (st.kind === "detect" && this.engine.protectedMode) this.sfx.play("detect", { cooldown: 1 });
     };
     this.engine.onDone = () => {
       this.echo.say(`${tag()}.end`);
@@ -250,6 +256,8 @@ export class Hud {
     });
     // start fetching a failure's narration as soon as the pointer is on its card
     this.root.addEventListener("pointerover", (e) => {
+      const c0 = (e.target as HTMLElement).closest<HTMLElement>("[data-fault]");
+      if (c0) this.sfx.load(`fault.${c0.dataset.fault}`);
       const c = (e.target as HTMLElement).closest<HTMLElement>("[data-fault], [data-try]");
       if (c) this.echo.preload(`${c.dataset.fault ?? c.dataset.try}.`);
     });
@@ -274,6 +282,7 @@ export class Hud {
     this.q("#mute").addEventListener("click", () => {
       this.alert.muted = !this.alert.muted;
       this.echo.setMuted(this.alert.muted);
+      this.sfx.setMuted(this.alert.muted);
       this.q("#mute").setAttribute("aria-pressed", String(this.alert.muted));
       this.q("#mute").textContent = this.alert.muted ? "♪̸" : "♪";
     });
@@ -498,7 +507,11 @@ export class Hud {
     this.lastSimMs = simMs;
     const metMin = this.met();
     const inShadow = s.sunlit < 0.5;
-    this.echo.update(nowMs, this.view !== "flight" || this.engine.running);
+    this.echo.idle = this.view === "lab"
+      ? (this.engine.running ? { label: "MONITORING", prompt: "" } : { label: "SELECT AN ANOMALY", prompt: "Select an anomaly on the left to begin." })
+      : this.view === "qnx" ? { label: "READY", prompt: "Press TRY IT on any feature to see it in action." }
+      : { label: "READY", prompt: "Open the Anomaly Lab at the top to break something." };
+    this.echo.update(nowMs, this.view !== "flight" || this.engine.running || this.echo.speaking);
     const sunElev = this.sunElevAtNadir();
 
     if (!this.seeded && performance.now() > 2500) this.seedArchive();
@@ -809,13 +822,30 @@ export class Hud {
       "Ground: CelesTrak catalogue, NASA GIBS, EOX tiles ...... linked",
       "ECLIPSE-1 · SSO 500 km · LTAN 22:30 · acquisition of signal",
     ];
-    b.innerHTML = `<div class="bootin"><b>ECLIPSE<em>OS</em></b><pre></pre></div>`;
+    b.innerHTML = `<div class="bootin"><b>ECLIPSE<em>OS</em></b><pre></pre>
+      <button class="bootgo">INITIALISE MISSION CONTROL <span>▸</span></button>
+      <small class="boothint">Best with sound on · press Enter</small></div>`;
     document.body.appendChild(b);
-    if (skip) { b.remove(); return; }
+    if (skip) { b.remove(); this.sfx.ambient(true); return; }
+    // the click is what lets the browser play sound: power-up, boot log, whoosh into orbit, then ECHO
     const pre = b.querySelector("pre")!;
-    lines.forEach((l, i) => setTimeout(() => (pre.textContent += l + "\n"), 180 + i * 210));
-    setTimeout(() => b.classList.add("out"), 180 + lines.length * 210 + 500);
-    setTimeout(() => b.remove(), 180 + lines.length * 210 + 1400);
+    const go = () => {
+      removeEventListener("keydown", onKey);
+      b.classList.add("going");
+      this.sfx.unlock();
+      this.echo.unlock();
+      this.echo.preload("flight.hello");
+      this.sfx.play("boot", { cooldown: 0 });
+      const step = 330, t0 = 250;
+      lines.forEach((l, i) => setTimeout(() => (pre.textContent += l + "\n"), t0 + i * step));
+      const end = t0 + lines.length * step + 300;
+      setTimeout(() => { this.sfx.play("whoosh", { cooldown: 0 }); b.classList.add("out"); this.sfx.ambient(true); }, end);
+      setTimeout(() => b.remove(), end + 1000);
+      setTimeout(() => { if (this.view === "flight" && !this.engine.active) this.echo.say("flight.hello"); }, end + 1300);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") go(); };
+    b.querySelector(".bootgo")!.addEventListener("click", go, { once: true });
+    addEventListener("keydown", onKey);
   }
 
   get formatPos(): string { return formatLatLon(this.world.state.lat, this.world.state.lon); }

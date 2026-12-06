@@ -1,4 +1,5 @@
 // Master caution / master warning: coloured screen edge, banner, slow-motion note and tones.
+import type { Sfx } from "./sfx";
 export class AlertLayer {
   private vignette: HTMLElement;
   private banner: HTMLElement;
@@ -8,6 +9,8 @@ export class AlertLayer {
   private text = "";
   private ctx: AudioContext | null = null;
   muted = false;
+  /** Recorded alarm sounds; without it, simple synthesised tones are used. */
+  sfx: Sfx | null = null;
 
   constructor() {
     this.vignette = this.el("alert-vignette");
@@ -53,6 +56,12 @@ export class AlertLayer {
 
   tone(kind: "warning" | "caution" | "recover" | "loss"): void {
     if (this.muted) return;
+    if (this.sfx?.running) {
+      // alarms come a beat after the failure's own sound, so the two do not pile up
+      const name = { warning: "alarm_warning", caution: "alarm_caution", recover: "recover", loss: "loss" }[kind];
+      this.sfx.play(name, { cooldown: kind === "warning" || kind === "caution" ? 6 : 2, delay: kind === "warning" || kind === "caution" ? 0.9 : 0 });
+      return;
+    }
     try {
       this.ctx ??= new AudioContext();
       const ctx = this.ctx;
