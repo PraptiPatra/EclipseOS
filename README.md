@@ -14,9 +14,42 @@ passes and injected faults. Two onboard processes share the work:
 They talk through QNX native message passing (`MsgSend` / `MsgReceive` / `MsgReply` and
 pulses).
 
-> Status: work in progress for the QNX Global Hackathon 2026. This README is a short
-> developer guide. The full write-up, the QNX 8.0 build and run guide (target, toolchain,
-> QEMU) and the results will be added in later stages.
+> Status: QNX Global Hackathon 2026 entry. The flight software builds for QNX 8.0 and **all
+> five flight test suites pass on a real QNX 8.0 target** (QEMU). The QNX deadline benchmark
+> is the last measurement still being added to [`docs/TIMING.md`](docs/TIMING.md).
+
+## Results at a glance
+
+**Every step gets a command.** Across 720 simulated missions (413,280 one-minute control
+steps, 6 orbits each, 20 seeds), no step went without a command, including while the
+planner was crashed, hung or starved of CPU ([RESULTS.md](docs/RESULTS.md) §5).
+
+**Looking ahead pays off when power is short.** The predictive planner against the reactive
+one, paired by seed (mean, 95 % CI):
+
+| Scenario | Extra science value captured | Less time below the 25 % battery reserve |
+|---|---|---|
+| Solar-panel degradation | +443 [+369, +516] | −208 min [−246, −169] |
+| Power stress | +475 [+394, +557] | −122 min [−134, −110] |
+| Flight-software faults | +128 [+69, +193] | 0 (none below in either) |
+
+**The supervisor is what keeps a simple planner safe.** Without Shield, the static planner
+spends 172 min (solar degradation) and 300 min (power stress) below the emergency battery
+level; with Shield, under 2 min ([RESULTS.md](docs/RESULTS.md) §3).
+
+**Starvation protection keeps the planner useful under overload.** With Core's sporadic-server
+CPU budget, Shield had to fall back on its own command in 16 steps per faulty mission instead
+of 62 ([RESULTS.md](docs/RESULTS.md) §4).
+
+**On real QNX 8.0** (QEMU, 2 CPUs): Shield issues its fallback about 141 ms after a planner
+hang (deadline 150 ms); a hung or crashed planner is detected and restarted; Core runs under
+`SCHED_SPORADIC`; and with no load the worst Shield decision took 9.5 ms. The overload
+benchmark compares Linux and QNX in [TIMING.md](docs/TIMING.md). On Linux, 260 of 2,870
+decisions missed the deadline in the worst case, because Linux throttles all real-time
+threads under overload.
+
+**What broke on the way, and why**: [ENGINEERING_NOTES.md](docs/ENGINEERING_NOTES.md), 11
+bugs found by testing; the last two could only show up on QNX.
 
 ## Layout
 
