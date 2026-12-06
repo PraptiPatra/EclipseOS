@@ -19,6 +19,8 @@
 #   qnx/eclipse.sh demo              codelab + devfs
 #   qnx/eclipse.sh vm-start          boot the existing target again (no rebuild)
 #   qnx/eclipse.sh vm-stop           shut the target down
+#   qnx/eclipse.sh live              Custom Run: fly the demo's missions on the target, live (port 8765)
+#   qnx/eclipse.sh live-record       record the Custom Run grid on the target for the hosted demo
 #
 # Environment: QNX_SDP (default ~/qnx800), ECLIPSE_VM_DIR (default ~/eclipse-qnx-vm),
 #              ECLIPSE_ARCH (x86_64 | aarch64le, default x86_64), ECLIPSE_TARGET_IP (skip lookup).
@@ -314,6 +316,39 @@ cmd_codelab() {
   on_target "slay -f counter_resmgr" >/dev/null 2>&1 || true
 }
 
+# The same flight software built for this Linux machine: Custom Run can fly it side by side with QNX.
+linux_build() {
+  local b="$REPO/flight/build-linux"
+  ( env -u CC -u CXX -u CMAKE_TOOLCHAIN_FILE cmake -S "$REPO/flight" -B "$b" -DCMAKE_BUILD_TYPE=Release >/dev/null &&
+    cmake --build "$b" -j"$(nproc)" >/dev/null ) || return 1
+  echo "$b"
+}
+
+live_setup() {
+  cmd_build >/dev/null
+  vm_running || boot_vm
+  cmd_deploy
+  raise_iosock_priority || die "io-sock is still below the injected load, so a CPU-overload run would cut the link and freeze the VM. Nothing was started. See the output above."
+  LIVE_IP=$(target_ip)
+  LIVE_LINUX=$(linux_build) || { say "Linux build failed: Custom Run will offer QNX only"; LIVE_LINUX=""; }
+}
+
+cmd_live() {
+  live_setup
+  say "Custom Run is live: QNX at $LIVE_IP${LIVE_LINUX:+, and Linux on this computer}."
+  say "Open the demo (cd ui && npm run dev), go to ANOMALY LAB > CUSTOM RUN. Ctrl+C here to stop."
+  cd "$REPO/ground"
+  "$PY" -m eclipse_link.live --qnx "$LIVE_IP" ${LIVE_LINUX:+--build "$LIVE_LINUX"} "$@"
+}
+
+cmd_live_record() {
+  live_setup
+  say "recording the Custom Run grid on QNX at $LIVE_IP (resumable: re-run to continue)"
+  cd "$REPO/ground"
+  "$PY" -m eclipse_link.live record --qnx "$LIVE_IP" ${LIVE_LINUX:+--build "$LIVE_LINUX"} --out "$REPO/ui/public/live" "$@"
+  say "done. Publish them: cd $REPO && git add ui/public/live && git commit -m 'Custom Run: recorded QNX runs' && git push"
+}
+
 cmd_vm_stop() { sdp_env; (cd "$VM_DIR" && mkqnximage --stop); rm -f "$VM_DIR/target_ip"; say "target stopped"; }
 
 case "${1:-}" in
@@ -332,6 +367,8 @@ case "${1:-}" in
   timing-guard20) shift; cmd_build; vm_running || boot_vm; cmd_deploy; TIMING_OUT=qnx_guard20 TIMING_CONDITIONS=overload,overload_ns \
                   TIMING_LABEL="guard 20 ms" cmd_timing "$@" ;;
   vm-stop) cmd_vm_stop ;;
+  live) shift; cmd_live "$@" ;;
+  live-record) shift; cmd_live_record "$@" ;;
   devfs) cmd_devfs ;;
   codelab) cmd_codelab ;;
   demo) cmd_codelab; cmd_devfs ;;

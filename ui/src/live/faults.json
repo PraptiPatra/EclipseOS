@@ -1,0 +1,23 @@
+{
+ "mission_min": 287,
+ "faults": [
+  {"id": "solar", "kind": "solar_degradation", "label": "Solar array damage", "value": {"label": "Output left", "unit": "%", "min": 5, "max": 100, "step": 5, "default": 35, "to_magnitude": 0.01}, "start": 20, "grid": [20, 35, 50, 70], "sfx": "fault.solar",
+   "what": "Part of the array stops producing. The flight software is not told; it has to notice from the power it measures."},
+  {"id": "battery", "kind": "battery_degradation", "label": "Battery ageing", "value": {"label": "Capacity left", "unit": "%", "min": 20, "max": 100, "step": 5, "default": 60, "to_magnitude": 0.01}, "start": 20, "grid": [40, 60, 80], "sfx": "fault.thermal",
+   "what": "The battery holds less charge than the flight software assumes."},
+  {"id": "heater", "kind": "heater_stuck_on", "label": "Heater stuck on", "value": null, "start": 20, "grid": [null], "sfx": "fault.thermal",
+   "what": "A heater relay welds shut: constant heat and power draw, whatever the thermostat says."},
+  {"id": "tempbias", "kind": "temp_sensor_bias", "label": "Temperature sensor error", "value": {"label": "Sensor reads off by", "unit": "°C", "min": -15, "max": 15, "step": 1, "default": 8, "to_magnitude": 1}, "start": 20, "grid": [-10, 5, 10], "sfx": "fault.startracker",
+   "what": "The thermometer lies by a fixed amount. Decisions based on it are wrong unless it is cross-checked."},
+  {"id": "dropout", "kind": "sensor_dropout", "label": "Sensor blackout", "value": {"label": "Blackout length", "unit": "min", "min": 2, "max": 60, "step": 1, "default": 15, "duration": true}, "start": 40, "grid": [10, 30], "sfx": "fault.driver",
+   "what": "No fresh measurements arrive for a while; the flight software must fly on its last good knowledge."},
+  {"id": "camera", "kind": "camera_failure", "label": "Camera failure", "value": null, "start": 20, "grid": [null], "sfx": "fault.driver",
+   "what": "The camera keeps drawing power but produces nothing."},
+  {"id": "crash", "kind": "planner_crash", "label": "Planner crash", "value": null, "start": 60, "grid": [null], "sfx": "fault.crash", "flight": true,
+   "what": "A real fault inside the flight computer: the planner process is killed."},
+  {"id": "hang", "kind": "planner_hang", "label": "Planner hang", "value": null, "start": 60, "grid": [null], "sfx": "fault.hang", "flight": true,
+   "what": "A real fault inside the flight computer: the planner process stops responding."},
+  {"id": "overload", "kind": "cpu_overload", "label": "Runaway CPU load", "value": {"label": "Busy threads at priority 30", "unit": "threads", "min": 1, "max": 8, "step": 1, "default": 4, "to_magnitude": 1}, "start": 20, "duration": 100, "grid": [2, 4, 8], "sfx": "fault.overload", "flight": true, "platforms": ["qnx", "linux"],
+   "what": "Real busy-looping threads start on the flight computer and compete with the flight software for the CPU."}
+ ]
+}

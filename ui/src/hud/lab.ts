@@ -2,6 +2,7 @@
 // that shows the disturbance and the recovery as they happen.
 import { FaultEngine, isMeasured } from "../faults/engine";
 import type { Step } from "../faults/scenarios";
+import { buildHtml } from "../live/view";
 
 export interface LabSample { battery: number; att: number; cpu: number; ms: number | null }
 
@@ -17,13 +18,18 @@ export function catalogHtml(engine: FaultEngine): string {
     </button>`).join("");
   return `
     <section class="panel lab-cat" data-only="lab">
-      <h2>ANOMALY LAB <span class="src">10 SCENARIOS</span></h2>
-      <p class="lead">Pick a failure. Watch it hit the satellite, then watch EclipseOS on QNX catch it.</p>
-      <div class="seg protect" role="group" aria-label="Protection">
+      <h2>ANOMALY LAB <span class="src g-only">10 SCENARIOS</span><span class="src c-only">REAL FLIGHT SOFTWARE</span></h2>
+      <div class="seg labmode" role="tablist" aria-label="Lab mode">
+        <button data-labmode="guided" aria-pressed="true">GUIDED</button>
+        <button data-labmode="custom" aria-pressed="false">CUSTOM RUN <i>YOUR NUMBERS</i></button>
+      </div>
+      <p class="lead g-only">Pick a failure. Watch it hit the satellite, then watch EclipseOS on QNX catch it.</p>
+      <div class="seg protect g-only" role="group" aria-label="Protection">
         <button data-prot="1" aria-pressed="true">QNX + SHIELD</button>
         <button data-prot="0" aria-pressed="false">UNPROTECTED</button>
       </div>
-      <div class="cards">${cards}</div>
+      <div class="cards g-only">${cards}</div>
+      ${buildHtml()}
     </section>
     <section class="panel lab-feed" data-only="lab">
       <h2>PAYLOAD CAMERA <span class="src" id="labFeedSrc">LIVE</span></h2>
@@ -33,7 +39,7 @@ export function catalogHtml(engine: FaultEngine): string {
 
 export function traceHtml(): string {
   return `
-    <section class="panel lab-trace grow" data-only="lab">
+    <section class="panel lab-trace grow g-only" data-only="lab">
       <h2>RESPONSE TRACE <span class="src" id="ltState">STANDING BY</span></h2>
       <div id="ltBody" class="ltbody">
         <div class="ltempty">
@@ -49,7 +55,7 @@ export function stripHtml(): string {
   const ch = (id: string, label: string, unit: string) => `
     <div class="chart" id="${id}"><div class="ch-head"><small>${label}</small><b>--</b><em>${unit}</em></div><canvas></canvas></div>`;
   return `
-    <div class="labstrip" data-only="lab">
+    <div class="labstrip g-only" data-only="lab">
       ${ch("chBat", "BATTERY", "%")}
       ${ch("chAtt", "POINTING ERROR", "°")}
       ${ch("chCpu", "CPU BUSY", "%")}
