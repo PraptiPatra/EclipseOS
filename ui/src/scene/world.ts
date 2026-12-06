@@ -1,313 +1,306 @@
-// The 3D world: Earth, Sun, stars, the satellite on its orbit, the shadow it flies through,
-// and the link to the ground station. Units: Earth radii. The Sun is a fixed world direction.
+// The 3D world, in the Earth-centred inertial frame at the simulation time: real Sun direction,
+// Earth rotated by sidereal time, NASA star map, the satellite on its sun-synchronous orbit,
+// every catalogued satellite, ground stations and map layers.
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { createEarth, type Earth } from "./earth";
 import { createSatellite, type Satellite } from "./satellite";
+import { createSky } from "./sky";
+import { Post, createSunFlare } from "./post";
+import { Layers, setLineResolution, STATIONS, MIN_ELEVATION_DEG } from "./layers";
+import { CatalogLayer, loadCatalog } from "./catalog";
+import { SunSyncOrbit, gmst, sunDirection, sunlight, subPoint, elevationDeg, RE_KM, MU } from "../astro";
 
-export const EARTH_RADIUS_KM = 6371;
-export const ALTITUDE_KM = 500;
-const R_ORBIT = 1 + ALTITUDE_KM / EARTH_RADIUS_KM;
-// not to scale: a 1 m satellite would be invisible. Bigger in the orbit view than up close.
-const SAT_SCALE = { orbit: 0.02, chase: 0.011 };
-const STATION = { name: "Svalbard", lat: 78.23, lon: 15.39 };
+export type CameraMode = "earth" | "track" | "cinematic" | "chase";
+const SAT_SCALE: Record<CameraMode, number> = { earth: 0.012, track: 0.011, cinematic: 0.011, chase: 0.011 };
 
-export type View = "orbit" | "chase";
+export interface Contact { index: number; id: string; name: string; elevation: number; rangeKm: number }
 
 export interface WorldState {
-  inShadow: boolean;
-  phase: number;          // 0..1 around the orbit
-  stationVisible: boolean;
-  minutesToSun: number;   // while in shadow
-  minutesToShadow: number;
-}
-
-function starfield(): THREE.Group {
-  const g = new THREE.Group();
-  const rnd = (() => { let s = 12345; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
-  for (const [count, size] of [[7000, 1.3], [450, 2.4]] as const) {
-    const pos = new Float32Array(count * 3), col = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      const u = rnd() * 2 - 1, t = rnd() * Math.PI * 2, r = Math.sqrt(1 - u * u);
-      pos.set([r * Math.cos(t) * 90, u * 90, r * Math.sin(t) * 90], i * 3);
-      const warm = rnd();
-      const b = 0.35 + rnd() * 0.65;
-      col.set([b * (0.85 + warm * 0.15), b * 0.9, b * (1.0 - warm * 0.25)], i * 3);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
-    g.add(new THREE.Points(geo, new THREE.PointsMaterial({ size, sizeAttenuation: false, vertexColors: true, depthWrite: false })));
-  }
-  return g;
-}
-
-function sunGlare(): THREE.Sprite {
-  const c = document.createElement("canvas");
-  c.width = c.height = 256;
-  const g = c.getContext("2d")!;
-  const grad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
-  grad.addColorStop(0, "rgba(255,255,255,1)");
-  grad.addColorStop(0.08, "rgba(255,250,235,1)");
-  grad.addColorStop(0.2, "rgba(255,220,170,0.35)");
-  grad.addColorStop(0.5, "rgba(255,190,120,0.08)");
-  grad.addColorStop(1, "rgba(255,180,100,0)");
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 256, 256);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, blending: THREE.AdditiveBlending, depthWrite: false, color: new THREE.Color(4, 3.8, 3.4) }));
-  s.scale.setScalar(16);
-  return s;
+  sunlit: number;             // 0..1
+  lat: number; lon: number; altKm: number;
+  speedKms: number;
+  contacts: Contact[];        // stations with the satellite above 5 deg
+  bestContact: Contact | null;
+  phase: number;              // argument of latitude, rad
+  minutesToShadow: number;    // next umbra entry (sunlit) or exit (in shadow)
+  orbitNumber: number;
+  betaDeg: number;            // Sun angle to the orbit plane
 }
 
 export class World {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
-  readonly state: WorldState = { inShadow: false, phase: 0, stationVisible: false, minutesToSun: 0, minutesToShadow: 0 };
-  /** Minutes of mission time per real second. */
-  timeScale = 1.6;
-  orbitPeriodMin = 94.6;
+  readonly orbit: SunSyncOrbit;
+  readonly layers: Layers;
+  readonly earth: Earth;
+  catalog: CatalogLayer | null = null;
+  catalogSource = "";
+  readonly state: WorldState = {
+    sunlit: 1, lat: 0, lon: 0, altKm: 500, speedKms: 7.6, contacts: [], bestContact: null,
+    phase: 0, minutesToShadow: 0, orbitNumber: 1, betaDeg: 0,
+  };
+  readonly satPos = new THREE.Vector3();
+  readonly satVel = new THREE.Vector3();
+  readonly sun = new THREE.Vector3();
+  mode: CameraMode = "track";
 
-  private composer: EffectComposer;
+  private post: Post;
   private controls: OrbitControls;
-  private earth: Earth;
   private sat: Satellite;
-  private sunDir = new THREE.Vector3(1, 0.1, 0.22).normalize();
   private sunLight: THREE.DirectionalLight;
   private earthShine: THREE.DirectionalLight;
-  private e1 = new THREE.Vector3();
-  private e2 = new THREE.Vector3();
-  private normal = new THREE.Vector3();
-  private orbitLine: THREE.Line;
-  private stationMarker: THREE.Mesh;
-  private stationRing: THREE.Mesh;
-  private link: THREE.Line;
-  private view: View = "orbit";
-  private missionMin = 0;
+  private flare: THREE.Object3D;
+  private lastSat = new THREE.Vector3();
+  private cineT = 0;
   private chasePos = new THREE.Vector3();
-  private chaseLook = new THREE.Vector3();
-  private chaseInit = false;
+  private eventsAt = 0;
 
-  constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  constructor(canvas: HTMLCanvasElement, start: Date) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", logarithmicDepthBuffer: false });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.0;
 
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.002, 300);
-    this.scene.background = new THREE.Color(0x000000);
+    this.camera = new THREE.PerspectiveCamera(40, 1, 0.0004, 1000);
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 
-    this.scene.add(starfield());
-    const glare = sunGlare();
-    glare.position.copy(this.sunDir).multiplyScalar(80);
-    this.scene.add(glare);
-
-    this.sunLight = new THREE.DirectionalLight(0xfff4e6, 3.2);
-    this.scene.add(this.sunLight, this.sunLight.target);
-    this.earthShine = new THREE.DirectionalLight(0x6f9cff, 0.35);
-    this.scene.add(this.earthShine, this.earthShine.target);
-    this.scene.add(new THREE.AmbientLight(0x223355, 0.05));
-
+    this.scene.add(createSky());
     this.earth = createEarth();
-    this.earth.setSun(this.sunDir);
-    this.earth.spin.rotation.y = -1.9;
     this.scene.add(this.earth.root);
 
-    // Orbit: polar (like a sun-synchronous imaging orbit), 22° between the orbit plane and the Sun,
-    // so the satellite spends about a third of each orbit in Earth's shadow.
-    const up = new THREE.Vector3(0, 1, 0);
-    const p = new THREE.Vector3().crossVectors(this.sunDir, up).normalize();
-    const beta = THREE.MathUtils.degToRad(22);
-    this.normal.copy(this.sunDir).multiplyScalar(Math.sin(beta)).addScaledVector(p, Math.cos(beta)).normalize();
-    this.e1.copy(up).addScaledVector(this.normal, -up.dot(this.normal)).normalize();
-    this.e2.crossVectors(this.normal, this.e1).normalize();
+    this.sunLight = new THREE.DirectionalLight(0xfff3e2, 2.4);
+    this.earthShine = new THREE.DirectionalLight(0x7aa6ff, 0.3);
+    this.scene.add(this.sunLight, this.sunLight.target, this.earthShine, this.earthShine.target);
+    this.scene.add(new THREE.AmbientLight(0x1a2233, 0.04));
 
-    this.orbitLine = this.makeOrbitLine();
-    this.scene.add(this.orbitLine);
+    this.flare = createSunFlare();
+    this.scene.add(this.flare);
 
+    // Our satellite: 500 km sun-synchronous orbit, 10:30 descending node (22:30 ascending)
+    this.orbit = new SunSyncOrbit(500, 22.5, start, World.sunlitStart(start));
     this.sat = createSatellite();
-    this.sat.object.scale.setScalar(SAT_SCALE.orbit);
     this.scene.add(this.sat.object);
-
-    // ground station on the spinning Earth
-    this.stationMarker = new THREE.Mesh(new THREE.SphereGeometry(0.008, 16, 12), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 2.2, 1.2) }));
-    this.stationMarker.position.copy(this.earth.surfacePoint(STATION.lat, STATION.lon, 0.004));
-    this.earth.spin.add(this.stationMarker);
-    this.stationRing = new THREE.Mesh(new THREE.RingGeometry(0.014, 0.018, 48), new THREE.MeshBasicMaterial({ color: 0x5dffb0, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
-    this.stationRing.position.copy(this.stationMarker.position);
-    this.stationRing.lookAt(this.stationMarker.position.clone().multiplyScalar(2));
-    this.earth.spin.add(this.stationRing);
-    this.link = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
-      new THREE.LineDashedMaterial({ color: 0x5dffb0, dashSize: 0.012, gapSize: 0.008, transparent: true, opacity: 0.9 }));
-    this.scene.add(this.link);
+    this.layers = new Layers(this.scene, this.earth.spin, this.orbit);
 
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
-    this.controls.minDistance = 1.25;
-    this.controls.maxDistance = 9;
+    this.controls.dampingFactor = 0.07;
+    this.controls.rotateSpeed = 0.55;
+    this.controls.zoomSpeed = 0.9;
     this.controls.enablePan = false;
-    const start = this.sunDir.clone().applyAxisAngle(up, THREE.MathUtils.degToRad(-62)).multiplyScalar(4.4);
-    start.y += 1.0;
-    this.camera.position.copy(start);
 
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(512, 512), 0.45, 0.55, 0.9));
-    this.composer.addPass(new OutputPass());
+    this.post = new Post(this.renderer, this.scene, this.camera);
+    this.update(start, 0);
+    this.setMode("track");
+
+    loadCatalog().then(({ entries, source }) => {
+      this.catalog = new CatalogLayer(entries);
+      this.catalogSource = source;
+      this.catalog.updateAll(start);
+      this.scene.add(this.catalog.points);
+      this.layers.groups.catalog = this.catalog.points;
+      this.onCatalog?.(this.catalog);
+    }).catch(() => { this.catalogSource = "unavailable"; });
   }
 
-  private satPosition(phase: number, out = new THREE.Vector3()): THREE.Vector3 {
-    const a = phase * Math.PI * 2;
-    return out.copy(this.e1).multiplyScalar(Math.cos(a) * R_ORBIT).addScaledVector(this.e2, Math.sin(a) * R_ORBIT);
-  }
+  onCatalog?: (c: CatalogLayer) => void;
 
-  private inShadow(p: THREE.Vector3): boolean {
-    const along = p.dot(this.sunDir);
-    if (along > 0) return false;
-    return p.clone().addScaledVector(this.sunDir, -along).length() < 1;
-  }
-
-  private makeOrbitLine(): THREE.Line {
-    const n = 720, pts: THREE.Vector3[] = [], col: number[] = [];
-    const lit = new THREE.Color(0.3, 0.9, 1.3), dark = new THREE.Color(1.4, 0.55, 0.2);
-    for (let i = 0; i <= n; i++) {
-      const p = this.satPosition(i / n);
-      pts.push(p);
-      const c = this.inShadow(p) ? dark : lit;
-      col.push(c.r, c.g, c.b);
+  /** Starting point on the orbit: on the day side, heading towards the sub-solar point. */
+  static sunlitStart(start: Date): number {
+    const probe = new SunSyncOrbit(500, 22.5, start, 0);
+    const sun = sunDirection(start);
+    const p = new THREE.Vector3();
+    let best = 0, bestDot = -2;
+    for (let k = 0; k < 360; k++) {
+      const u = (k / 360) * Math.PI * 2;
+      new SunSyncOrbit(500, 22.5, start, u).state(start, p);
+      const d = p.normalize().dot(sun);
+      if (d > bestDot) { bestDot = d; best = u; }
     }
-    const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
-    return new THREE.Line(geo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.75 }));
+    void probe;
+    return best - 0.55; // about 9 minutes before the most sunlit point
   }
 
-  setView(v: View): void {
-    this.view = v;
-    this.controls.enabled = v === "orbit";
-    this.chaseInit = false;
-    this.sat.object.scale.setScalar(SAT_SCALE[v]);
-    this.camera.fov = v === "chase" ? 50 : 38;
+  setMode(m: CameraMode): void {
+    this.mode = m;
+    this.sat.object.scale.setScalar(SAT_SCALE[m]);
+    this.controls.enabled = m === "earth" || m === "track";
+    this.camera.fov = m === "chase" ? 52 : m === "cinematic" ? 34 : 40;
     this.camera.updateProjectionMatrix();
-    if (v === "orbit") {
+    if (m === "earth") {
+      this.controls.target.set(0, 0, 0);
+      this.controls.minDistance = 1.06;
+      this.controls.maxDistance = 25;
+      // look at the satellite's side of the Earth, from a little sunward
+      const dir = this.satPos.clone().normalize().lerp(this.sun, 0.35).normalize();
+      this.camera.position.copy(dir.multiplyScalar(3.6));
       this.camera.up.set(0, 1, 0);
-      const d = this.camera.position.length();
-      if (d < 2) this.camera.position.setLength(3.4);
+    } else if (m === "track") {
+      this.controls.target.copy(this.satPos);
+      this.controls.minDistance = 0.025;
+      this.controls.maxDistance = 3;
+      const out = this.satPos.clone().normalize();
+      const side = new THREE.Vector3().crossVectors(out, this.satVel).normalize();
+      // start on the Sun side so the solar cells face the camera, Earth below
+      const dir = this.sun.clone().multiplyScalar(0.55).addScaledVector(side, 0.45).addScaledVector(this.satVel, -0.35).addScaledVector(out, 0.25).normalize();
+      this.camera.position.copy(this.satPos).addScaledVector(dir, 0.115);
+      this.camera.up.copy(out);
     }
+    this.lastSat.copy(this.satPos);
+    this.controls.update();
   }
 
   resize(w: number, h: number): void {
+    const pr = Math.min(window.devicePixelRatio, 2);
     this.renderer.setSize(w, h, false);
-    this.composer.setSize(w, h);
+    this.post.setSize(w, h, pr);
+    setLineResolution(w * pr, h * pr);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
 
-  /** Where the satellite is on screen (pixels), or null when behind the Earth or off screen. */
-  satelliteOnScreen(w: number, h: number): { x: number; y: number } | null {
-    const p = this.sat.object.position.clone();
-    // hidden behind the planet?
+  /** Advance the world to `date`; dt is real seconds since the last frame. */
+  update(date: Date, dt: number): void {
+    sunDirection(date, this.sun);
+    this.earth.setSun(this.sun);
+    this.earth.spin.rotation.y = gmst(date);
+    this.earth.setCloudDrift((date.getTime() / 86400000) * 0.02);
+
+    this.orbit.state(date, this.satPos, this.satVel);
+    const lit = sunlight(this.satPos, this.sun);
+    const s = this.state;
+    s.sunlit = lit;
+    const sp = subPoint(this.satPos, date);
+    s.lat = sp.lat; s.lon = sp.lon; s.altKm = sp.altKm;
+    s.speedKms = Math.sqrt(MU / this.orbit.aKm);
+    s.phase = this.orbit.phase(date);
+    const metS = (date.getTime() - this.orbitEpoch) / 1000;
+    s.orbitNumber = 1 + Math.floor(metS / this.orbit.periodS);
+    const nrm = new THREE.Vector3().crossVectors(this.satPos, this.satVel).normalize();
+    s.betaDeg = (Math.asin(THREE.MathUtils.clamp(nrm.dot(this.sun), -1, 1)) * 180) / Math.PI;
+
+    // attitude: camera (+Z) at nadir, wings (+X) along the orbit normal, Sun-tracking wings
+    const z = this.satPos.clone().negate().normalize();
+    const y = new THREE.Vector3().crossVectors(z, nrm).normalize();
+    this.sat.object.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(nrm, y, z));
+    this.sat.object.position.copy(this.satPos);
+    this.sat.trackSun(this.sun);
+    this.sat.setSunlight(lit);
+    this.scene.environmentIntensity = 0.03 + 0.42 * lit;
+    this.sunLight.position.copy(this.satPos).addScaledVector(this.sun, 5);
+    this.sunLight.target.position.copy(this.satPos);
+    this.sunLight.intensity = 2.4 * lit;
+    this.earthShine.position.set(0, 0, 0);
+    this.earthShine.target.position.copy(this.satPos);
+    this.earthShine.intensity = 0.05 + 0.3 * lit;
+
+    // Sun flare far away along the Sun direction, hidden when the Earth is in the way
+    this.flare.position.copy(this.camera.position).addScaledVector(this.sun, 300);
+    this.flare.visible = !this.rayHitsEarth(this.camera.position, this.sun);
+
+    // ground stations in contact
+    s.contacts = [];
+    for (let i = 0; i < STATIONS.length; i++) {
+      const g = this.layers.stationScene(i);
+      const el = elevationDeg(g, this.satPos);
+      if (el >= MIN_ELEVATION_DEG) {
+        s.contacts.push({ index: i, id: STATIONS[i].id, name: STATIONS[i].name, elevation: el, rangeKm: g.distanceTo(this.satPos) * RE_KM });
+      }
+    }
+    s.bestContact = s.contacts.sort((a, b) => b.elevation - a.elevation)[0] ?? null;
+
+    // next shadow boundary (searched every few frames of sim time)
+    if (Math.abs(date.getTime() - this.eventsAt) > 15000) {
+      this.eventsAt = date.getTime();
+      s.minutesToShadow = this.minutesToBoundary(date, lit > 0.5);
+    }
+
+    this.layers.update(date, this.satPos, this.sun);
+    this.catalog?.update(date);
+    this.updateCamera(dt);
+  }
+
+  private orbitEpoch = Date.now();
+  setMissionStart(d: Date): void { this.orbitEpoch = d.getTime(); }
+
+  private minutesToBoundary(date: Date, sunlitNow: boolean): number {
+    const p = new THREE.Vector3();
+    for (let k = 1; k <= 400; k++) {
+      const d = new Date(date.getTime() + k * 20000);
+      this.orbit.state(d, p);
+      if ((sunlight(p, sunDirection(d)) > 0.5) !== sunlitNow) return (k * 20) / 60;
+    }
+    return 0;
+  }
+
+  private rayHitsEarth(o: THREE.Vector3, d: THREE.Vector3): boolean {
+    const b = o.dot(d), c = o.lengthSq() - 1.0;
+    const h = b * b - c;
+    return h > 0 && -b - Math.sqrt(h) > 0;
+  }
+
+  private updateCamera(dt: number): void {
+    const out = this.satPos.clone().normalize();
+    if (this.mode === "track") {
+      // keep the same offset from the satellite while it moves; the mouse orbits around it
+      const delta = this.satPos.clone().sub(this.lastSat);
+      this.camera.position.add(delta);
+      this.controls.target.copy(this.satPos);
+      this.camera.up.lerp(out, 0.05);
+      this.controls.update();
+    } else if (this.mode === "earth") {
+      this.controls.update();
+    } else if (this.mode === "cinematic") {
+      // a slow crane move around the satellite, Earth filling the lower frame
+      this.cineT += dt;
+      const side = new THREE.Vector3().crossVectors(out, this.satVel).normalize();
+      const a = this.cineT * 0.09;
+      const want = this.satPos.clone()
+        .addScaledVector(this.satVel, Math.cos(a) * 0.1)
+        .addScaledVector(side, Math.sin(a) * 0.1)
+        .addScaledVector(out, 0.03 + 0.014 * Math.sin(a * 0.7));
+      // rigidly attached to the satellite (a lagging camera falls behind at high time warp)
+      this.camera.position.copy(want);
+      this.camera.up.copy(out);
+      this.camera.lookAt(this.satPos.clone().addScaledVector(out, -0.012));
+    } else {
+      const want = this.satPos.clone().addScaledVector(out, 0.065).addScaledVector(this.satVel, -0.105)
+        .addScaledVector(new THREE.Vector3().crossVectors(out, this.satVel).normalize(), 0.012);
+      this.chasePos.copy(want);
+      this.camera.position.copy(this.chasePos);
+      this.camera.up.copy(out);
+      const pitch = THREE.MathUtils.degToRad(34);
+      this.camera.lookAt(this.chasePos.clone().addScaledVector(this.satVel, Math.cos(pitch)).addScaledVector(out, -Math.sin(pitch)));
+    }
+    this.lastSat.copy(this.satPos);
+  }
+
+  render(time: number): void {
+    this.post.render(time);
+  }
+
+  /** Screen position of a world point, or null if off screen or behind the Earth. */
+  project(p: THREE.Vector3, w: number, h: number): { x: number; y: number } | null {
     const cam = this.camera.position;
     const d = p.clone().sub(cam);
     const len = d.length();
     d.normalize();
     const b = cam.dot(d), c = cam.lengthSq() - 1;
     const disc = b * b - c;
-    if (disc > 0 && -b - Math.sqrt(disc) < len && -b - Math.sqrt(disc) > 0) return null;
-    p.project(this.camera);
-    if (p.z > 1 || Math.abs(p.x) > 1 || Math.abs(p.y) > 1) return null;
-    return { x: (p.x * 0.5 + 0.5) * w, y: (-p.y * 0.5 + 0.5) * h };
-  }
-
-  get currentView(): View {
-    return this.view;
-  }
-
-  /** Jump to a mission time (minutes). */
-  setMissionTime(min: number): void {
-    this.missionMin = min;
-  }
-
-  get missionMinutes(): number {
-    return this.missionMin;
-  }
-
-  update(dtSec: number): void {
-    this.missionMin += dtSec * this.timeScale;
-    const phase = (this.missionMin / this.orbitPeriodMin) % 1;
-    this.state.phase = phase;
-    // Earth turns once per sidereal day
-    this.earth.spin.rotation.y = -1.9 + (this.missionMin / 1436) * Math.PI * 2;
-    this.earth.clouds.rotation.y = (this.missionMin / 1436) * Math.PI * 0.4;
-
-    const pos = this.satPosition(phase);
-    const vel = this.satPosition(phase + 0.001).sub(pos).normalize();
-    const shadow = this.inShadow(pos);
-    this.state.inShadow = shadow;
-    this.state.minutesToSun = shadow ? this.minutesUntil(phase, false) : 0;
-    this.state.minutesToShadow = shadow ? 0 : this.minutesUntil(phase, true);
-
-    // attitude: camera (+Z) at Earth, wings (+X) along the orbit normal
-    const z = pos.clone().negate().normalize();
-    const x = this.normal.clone();
-    const y = new THREE.Vector3().crossVectors(z, x).normalize();
-    this.sat.object.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
-    this.sat.object.position.copy(pos);
-    this.sat.trackSun(this.sunDir);
-    this.sat.setSunlight(shadow ? 0 : 1);
-    this.scene.environmentIntensity = shadow ? 0.03 : 0.45;
-
-    this.sunLight.position.copy(pos).addScaledVector(this.sunDir, 5);
-    this.sunLight.target.position.copy(pos);
-    this.sunLight.intensity = shadow ? 0 : 2.3;
-    this.earthShine.position.set(0, 0, 0);
-    this.earthShine.target.position.copy(pos);
-    this.earthShine.intensity = shadow ? 0.06 : 0.35;
-
-    // ground-station link when the satellite is above the station's horizon
-    const st = this.stationMarker.getWorldPosition(new THREE.Vector3());
-    const visible = pos.clone().sub(st).dot(st.clone().normalize()) > 0.02;
-    this.state.stationVisible = visible;
-    this.link.visible = visible;
-    if (visible) {
-      this.link.geometry.setFromPoints([st, pos]);
-      this.link.computeLineDistances();
+    if (disc > 0) {
+      const t = -b - Math.sqrt(disc);
+      if (t > 0 && t < len - 1e-4) return null;
     }
-    const pulse = (performance.now() / 1400) % 1;
-    this.stationRing.scale.setScalar(1 + pulse * 2.5);
-    (this.stationRing.material as THREE.MeshBasicMaterial).opacity = 0.8 * (1 - pulse);
-
-    if (this.view === "chase") {
-      // above and behind, pitched down so the horizon sits in the upper part of the frame
-      const out = pos.clone().normalize();
-      const want = pos.clone().addScaledVector(out, 0.065).addScaledVector(vel, -0.105).addScaledVector(this.normal, 0.012);
-      const pitch = THREE.MathUtils.degToRad(34);
-      const look = want.clone().addScaledVector(vel, Math.cos(pitch)).addScaledVector(out, -Math.sin(pitch));
-      if (!this.chaseInit) { this.chasePos.copy(want); this.chaseLook.copy(look); this.chaseInit = true; }
-      this.chasePos.lerp(want, 0.15);
-      this.chaseLook.lerp(look, 0.15);
-      this.camera.position.copy(this.chasePos);
-      this.camera.up.copy(out);
-      this.camera.lookAt(this.chaseLook);
-    } else {
-      this.controls.update();
-    }
-    this.composer.render();
+    const v = p.clone().project(this.camera);
+    if (v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05) return null;
+    return { x: (v.x * 0.5 + 0.5) * w, y: (-v.y * 0.5 + 0.5) * h };
   }
 
-  private minutesUntil(phase: number, wantShadow: boolean): number {
-    for (let i = 1; i <= 2000; i++) {
-      const p = phase + i / 2000;
-      if (this.inShadow(this.satPosition(p)) === wantShadow) return (i / 2000) * this.orbitPeriodMin;
-    }
-    return 0;
+  get satelliteScenePosition(): THREE.Vector3 {
+    return this.satPos;
   }
 }
