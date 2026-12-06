@@ -37,6 +37,7 @@
 #ifdef __QNXNTO__
 #include <devctl.h>
 #include <sys/procfs.h>
+#include <sys/states.h>
 #endif
 
 extern char** environ;
@@ -61,9 +62,14 @@ struct ProcSample {
 ProcSample sample_process(pid_t pid) {
   ProcSample s;
 #ifdef __QNXNTO__
+  // QNX 8.0 with secure procfs takes process devctls on /proc/<pid>/ctl; older layouts on /as.
   char path[64];
-  std::snprintf(path, sizeof path, "/proc/%d/as", static_cast<int>(pid));
+  std::snprintf(path, sizeof path, "/proc/%d/ctl", static_cast<int>(pid));
   int fd = open(path, O_RDONLY);
+  if (fd < 0) {
+    std::snprintf(path, sizeof path, "/proc/%d/as", static_cast<int>(pid));
+    fd = open(path, O_RDONLY);
+  }
   if (fd < 0) return s;
   procfs_info info{};
   if (devctl(fd, DCMD_PROC_INFO, &info, sizeof info, nullptr) == EOK) {

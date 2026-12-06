@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -28,6 +29,10 @@
 #include "eclipse/ipc.hpp"
 #include "eclipse/protocol.hpp"
 #include "eclipse/rt.hpp"
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0  // SIGPIPE is ignored in main() as well
+#endif
 
 using namespace eclipse;
 
@@ -306,6 +311,7 @@ struct Gateway {
 }  // namespace
 
 int main(int argc, char** argv) {
+  std::signal(SIGPIPE, SIG_IGN);  // a vanished ground client must not kill the gateway
   Gateway gw;
   int prio = rt::kPrioGateway;
   for (int i = 1; i < argc; ++i) {

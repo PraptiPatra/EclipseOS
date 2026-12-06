@@ -172,6 +172,7 @@ void Shield::decide_now(bool timed_out) {
   c.heartbeat_age_ms = (now - last_hb) / 1e6;
   c.heartbeat_interval_ms = last_hb_interval_ms;
   decide_stats.add(c.shield_latency_ms);
+  rt::trace_mark(rt::kTraceCommand, static_cast<int>(step), static_cast<int>(c.shield_latency_ms * 1000));
 
   IpcAck ack{};
   if (gw->send(&out, sizeof out, &ack, sizeof ack, 50 * kMs) != 0)
@@ -255,6 +256,7 @@ void Shield::run() {
         if (pending) decide_now(true);  // never leave a step undecided
         step = static_cast<uint32_t>(r.value);
         t_ready = t;
+        rt::trace_mark(rt::kTraceStepReady, static_cast<int>(step), 0);
         // Decide a guard interval before the hard deadline, so that even a fallback command
         // (decided when the timer fires) is out before the deadline itself.
         deadline = t + static_cast<int64_t>(std::max(1.0, cfg.shield_deadline_ms - kDecisionGuardMs) * kMs);

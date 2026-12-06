@@ -1,3 +1,6 @@
+#ifdef __QNXNTO__
+#include <sys/trace.h>
+#endif
 #include "eclipse/rt.hpp"
 #include "eclipse/ipc.hpp"
 
@@ -184,6 +187,16 @@ void log(const char* who, const char* fmt, ...) {
   timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   std::fprintf(stderr, "[%6ld.%03ld] %-8s %s\n", static_cast<long>(ts.tv_sec), ts.tv_nsec / 1'000'000, who, buf);
+}
+
+void trace_mark(int code, int a, int b) {
+#ifdef __QNXNTO__
+  trace_logi(code, a, b);  // silently ignored when no tracelogger is running
+#else
+  (void)code;
+  (void)a;
+  (void)b;
+#endif
 }
 
 }  // namespace eclipse::rt

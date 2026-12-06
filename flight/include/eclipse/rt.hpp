@@ -68,4 +68,11 @@ class LatencyStats {
 
 void log(const char* who, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
 
+// Kernel-trace markers. On QNX these become user events in the instrumented kernel's
+// trace (trace_logi -> TraceEvent), so tracelogger timestamps each decision with the
+// kernel clock, independently of the application's own measurement. No-op elsewhere.
+constexpr int kTraceStepReady = 100;   // Shield notified of a new step (a = step)
+constexpr int kTraceCommand = 101;     // Shield issued the command (a = step, b = latency µs)
+void trace_mark(int code, int a, int b);
+
 }  // namespace eclipse::rt
