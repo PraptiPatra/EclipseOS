@@ -3,3 +3,7 @@ Copyright 2026 Prapti Patra and EclipseOS contributors
 
 This product includes software developed for the QNX Global Hackathon 2026.
 QNX is a trademark of BlackBerry Limited. EclipseOS is not affiliated with or endorsed by BlackBerry/QNX.
+
+Mission Control (ui/) uses three.js (MIT licence, https://threejs.org). The Earth textures in
+ui/public/textures/ come from the three.js examples (MIT licence) and are derived from NASA imagery
+(Blue Marble and Earth at Night, NASA Visible Earth / Earth Observatory, public domain).
