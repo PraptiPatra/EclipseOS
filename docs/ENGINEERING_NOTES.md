@@ -215,3 +215,32 @@ The overload also ends before the mission does, so a run can always finish.
 **Rule.** Every EclipseOS priority is now chosen with the whole system in view, not only the
 flight processes: Shield 50 > gateway 40 / network stack 41 > planner budget 35 > background
 load 30 > planner 20.
+
+## 12. Four decisions late on QNX: the 10 ms guard was too thin
+
+**Symptom.** In the hardest benchmark condition (CPU overload, planner without CPU budget),
+QNX 8.0 missed the 150 ms deadline in **4 of 2,870** decisions (152.5, 151.1, 152.9 and
+153.9 ms; seeds 2, 2, 3 and 4). Linux missed it in 260. In the other two conditions QNX
+missed none.
+
+**What the data shows.** In this condition the planner is starved, so 2,848 of the 2,870
+decisions are fallbacks: Shield's 140 ms timer fires and Shield commands on its own. The
+guard (150 − 140 = 10 ms) must therefore cover the time from "timer due" to "command issued".
+On QNX that time was:
+
+| After the 140 ms timer was due | 0–1 ms | 1–2 ms | 2–3 ms | 3–5 ms | 5–10 ms | 10–15 ms |
+|---|---|---|---|---|---|---|
+| Decisions | 878 | 965 | 717 | 260 | 24 | 4 |
+
+The median is 1.5 ms, and the 4 decisions in the last bin are exactly the 4 late ones. Shield
+(priority 50) outranks everything else on the target, so the delay is not another QNX thread
+taking its CPU. The likely sources are timer granularity (QNX timers expire on clock ticks)
+and the test platform itself: the QNX target is a QEMU virtual machine inside WSL2 on a
+Windows laptop, whose host can pause a virtual CPU while the load keeps both of them busy.
+A kernel trace of this condition (`qnx/eclipse.sh trace`) would tell the two apart; that
+trace has not been recorded yet.
+
+**What it means.** The scheduling claim held: no thread below Shield delayed it. The
+remaining risk is the margin between "timer due" and "command out", which belongs to the
+platform. A real flight computer would measure that jitter on its own hardware and size the
+guard from it.
