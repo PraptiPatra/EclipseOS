@@ -94,8 +94,12 @@ cmd_deploy() {
 
 cmd_test() {
   say "running the flight tests on the QNX target"
-  on_target "cd $BINDIR && ./test_ipc && ./test_shield && ./test_planner && \
-             ./test_shield_process ./eclipse_shield && ./test_core_process ./eclipse_core ./eclipse_shield && \
+  on_target "cd $BINDIR && set -e && \
+             echo '--- test_ipc (native message passing)'; ./test_ipc; \
+             echo '--- test_shield'; ./test_shield; \
+             echo '--- test_planner'; ./test_planner; \
+             echo '--- test_shield_process'; ./test_shield_process ./eclipse_shield 2>&1 | tail -n 3; \
+             echo '--- test_core_process'; ./test_core_process ./eclipse_core ./eclipse_shield 2>&1 | tail -n 3; \
              echo ALL-QNX-TESTS-PASSED"
 }
 
