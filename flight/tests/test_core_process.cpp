@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -25,6 +26,22 @@ using namespace eclipse;
 constexpr int64_t kMs = 1'000'000;
 
 static int failures = 0;
+static const char* volatile g_phase = "setup";
+
+// Watchdog: a test must never hang the test run. On expiry, say where we were and exit.
+static void on_alarm(int) {
+  const char* p = g_phase;
+  const char pre[] = "test_core_process: TIMEOUT (watchdog) in phase: ";
+  (void)!write(2, pre, sizeof pre - 1);
+  (void)!write(2, p, std::strlen(p));
+  (void)!write(2, "\n", 1);
+  _exit(3);
+}
+#define PHASE(name)                          \
+  do {                                       \
+    g_phase = name;                          \
+    std::printf("   [%s]\n", name);          \
+  } while (0)
 #define CHECK(cond)                                                 \
   do {                                                              \
     if (!(cond)) {                                                  \
@@ -150,22 +167,39 @@ int main(int argc, char** argv) {
     std::printf("usage: %s eclipse_core eclipse_shield\n", argv[0]);
     return 2;
   }
+  setvbuf(stdout, nullptr, _IOLBF, 0);  // progress appears live even through a pipe
+  signal(SIGALRM, on_alarm);
+  alarm(120);
   char dir[] = "/tmp/eclipse_test_XXXXXX";
-  setenv("ECLIPSE_IPC_DIR", mkdtemp(dir), 1);
+  const char* ipc_dir = mkdtemp(dir);
+  if (ipc_dir) setenv("ECLIPSE_IPC_DIR", ipc_dir, 1);
 
+  PHASE("attach fake gateway + launcher names");
   FakeGateway gw;
   gw.ch = ipc::Channel::attach(kNameGateway);
   auto launcher = ipc::Channel::attach(kNameLauncher);
+  if (!gw.ch || !launcher) {
+    std::printf("test_core_process: cannot register service names (%s); is an old test or flight stack "
+                "still running?\n", std::strerror(errno));
+    return 2;
+  }
   gw.snap.context_version = 1;
   gw.snap.mission_id = 1;
   gw.snap.cfg = default_config();
   std::thread server([&] { gw.serve(); });
 
+  PHASE("spawn Shield and Core");
   pid_t shield_pid = spawn(argv[2]);
   auto shield = ipc::Connection::open(kNameShield, 5000 * kMs);
   pid_t core_pid = spawn(argv[1]);
   auto core = ipc::Connection::open(kNameCore, 5000 * kMs);
   CHECK(shield && core && shield_pid > 0 && core_pid > 0);
+  if (!shield || !core) {
+    std::printf("test_core_process: Shield or Core did not come up\n");
+    if (shield_pid > 0) kill(shield_pid, SIGKILL);
+    if (core_pid > 0) kill(core_pid, SIGKILL);
+    return 1;
+  }
   rt::sleep_ns(500 * kMs);
 
   auto step = [&](uint32_t k) {
@@ -187,6 +221,7 @@ int main(int argc, char** argv) {
     return CmdMsg{};
   };
 
+  PHASE("A");
   std::printf("A: predictive plans approved by Shield\n");
   int approved = 0;
   CmdMsg c{};
@@ -202,6 +237,7 @@ int main(int argc, char** argv) {
   CHECK(c.action == static_cast<uint8_t>(Action::Science) && c.task_id == 1);
   CHECK(c.plan.depth == 60 && c.plan.n_pred == 60);
 
+  PHASE("B: inject hang");
   std::printf("B: hang injected -> heartbeat lost -> fallback on time + restart request\n");
   core->pulse(kPulseInjectHang, 0);
   rt::sleep_ns(100 * kMs);
@@ -211,12 +247,15 @@ int main(int argc, char** argv) {
   rt::sleep_ns(1500 * kMs);
   c = step(10);
   CHECK(c.step == 10 && c.planner_alive == 0 && (c.reject_reasons & kRejPlannerDown));
+  PHASE("B: wait for restart request");
   char lb[64];
   auto lr = launcher->receive(lb, sizeof lb, 4000 * kMs);
   CHECK(lr.kind == ipc::RecvResult::Pulse && lr.code == kPulseRestartCore);
+  PHASE("B: kill hung Core");
   kill(core_pid, SIGKILL);  // what the launcher would do
   waitpid(core_pid, nullptr, 0);
 
+  PHASE("C: restart Core");
   std::printf("C: restarted Core resumes; then a crash is injected\n");
   core_pid = spawn(argv[1]);
   core = ipc::Connection::open(kNameCore, 5000 * kMs);
@@ -226,7 +265,8 @@ int main(int argc, char** argv) {
     rt::sleep_ns(150 * kMs);
   }
   CHECK(c.planner_alive == 1 && c.source == static_cast<uint8_t>(CommandSource::CoreApproved));
-  core->pulse(kPulseInjectCrash, 0);
+  PHASE("C: inject crash, wait for Core to die");
+  if (core) core->pulse(kPulseInjectCrash, 0);
   int status = 0;
   waitpid(core_pid, &status, 0);
   CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV);
@@ -237,6 +277,7 @@ int main(int argc, char** argv) {
     std::lock_guard<std::mutex> g(gw.mu);
     std::printf("   events logged: %zu, e.g. \"%s\"\n", gw.events.size(), gw.events.empty() ? "" : gw.events.front().c_str());
   }
+  PHASE("stop Shield");
   kill(shield_pid, SIGTERM);
   waitpid(shield_pid, nullptr, 0);
   gw.stop = true;

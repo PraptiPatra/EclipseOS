@@ -113,8 +113,10 @@ int main(int argc, char** argv) {
     std::printf("usage: %s path/to/eclipse_shield\n", argv[0]);
     return 2;
   }
+  setvbuf(stdout, nullptr, _IOLBF, 0);
   char dir[] = "/tmp/eclipse_test_XXXXXX";
-  setenv("ECLIPSE_IPC_DIR", mkdtemp(dir), 1);
+  const char* ipc_dir = mkdtemp(dir);
+  if (ipc_dir) setenv("ECLIPSE_IPC_DIR", ipc_dir, 1);
 
   FakeGateway gw;
   gw.ch = ipc::Channel::attach(kNameGateway);

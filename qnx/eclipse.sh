@@ -7,6 +7,7 @@
 #   qnx/eclipse.sh ip                print the target's IP address
 #   qnx/eclipse.sh deploy            copy the binaries to the target (/data/eclipse/bin)
 #   qnx/eclipse.sh test              run the flight unit/process tests on the target
+#   qnx/eclipse.sh check             build + (boot if needed) + deploy + test + info, diagnosing failures
 #   qnx/eclipse.sh info              show what the target is (uname, CPUs, sporadic support)
 #   qnx/eclipse.sh start | stop      start/stop the flight stack on the target
 #   qnx/eclipse.sh fly [args]        fly a mission from this host against the target
@@ -70,7 +71,7 @@ cmd_build() {
   sdp_env
   say "cross-compiling for QNX $ARCH with $(command -v q++)"
   cmake -S "$REPO/flight" -B "$BUILD" -DCMAKE_TOOLCHAIN_FILE="$REPO/flight/cmake/qnx-$ARCH.cmake" \
-        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_BUILD_TYPE=RelWithDebInfo
   cmake --build "$BUILD" -j"$(nproc)"
   cmake --install "$BUILD" --prefix "$STAGE"
   say "binaries staged in $STAGE/bin:"
@@ -119,15 +120,58 @@ cmd_deploy() {
   on_target "chmod 755 $BINDIR/*"
 }
 
+kill_leftovers() {
+  # A test or stack left running (e.g. after Ctrl+C) still owns its QNX service names and
+  # would make the next run fail; clear everything EclipseOS first.
+  on_target "for n in test_ipc test_shield test_planner test_shield_process test_core_process \
+             eclipse_launcher eclipse_core eclipse_shield eclipse_gateway eclipse_load; do \
+             slay -f -Q -s KILL \$n 2>/dev/null; done; rm -f /var/dumps/*.core; true"
+}
+
+diagnose() {
+  local test="$1" ip; ip=$(target_ip)
+  say "collecting diagnostics for $test"
+  echo "----- process/thread states on the target (pidin) -----"
+  on_target "pidin -f aNbhJ 2>/dev/null | grep -E 'eclipse|test_' || pidin | grep -E 'eclipse|test_'" || true
+  echo "----- crash dumps on the target -----"
+  on_target "ls -l /var/dumps/ 2>/dev/null" || true
+  local dumps; dumps=$(on_target "ls /var/dumps/*.core 2>/dev/null" || true)
+  local d
+  for d in $dumps; do
+    local name; name=$(basename "$d" .core)
+    scp "${SSH_OPTS[@]}" -q "root@$ip:$d" "/tmp/$name.core" || continue
+    echo "----- backtrace of $name -----"
+    sdp_env
+    ntox86_64-gdb -batch -ex "thread apply all bt 20" "$BUILD/$name" "/tmp/$name.core" 2>&1 | grep -v "^warning" | head -n 80
+  done
+}
+
 cmd_test() {
   say "running the flight tests on the QNX target"
-  on_target "cd $BINDIR && set -e && \
-             echo '--- test_ipc (native message passing)'; ./test_ipc; \
-             echo '--- test_shield'; ./test_shield; \
-             echo '--- test_planner'; ./test_planner; \
-             echo '--- test_shield_process'; ./test_shield_process ./eclipse_shield 2>&1 | tail -n 3; \
-             echo '--- test_core_process'; ./test_core_process ./eclipse_core ./eclipse_shield 2>&1 | tail -n 3; \
-             echo ALL-QNX-TESTS-PASSED"
+  kill_leftovers
+  local t args rc failed=0
+  for t in test_ipc test_shield test_planner test_shield_process test_core_process; do
+    case "$t" in
+      test_shield_process) args="./eclipse_shield" ;;
+      test_core_process) args="./eclipse_core ./eclipse_shield" ;;
+      *) args="" ;;
+    esac
+    echo "--- $t"
+    # remote watchdog: no test may run longer than 150 s
+    set +e
+    on_target "cd $BINDIR; (sleep 150; slay -f -Q -s KILL $t) > /dev/null 2>&1 & wd=\$!; \
+               ./$t $args > /tmp/$t.log 2>&1; rc=\$?; kill \$wd 2>/dev/null; tail -n 25 /tmp/$t.log; exit \$rc"
+    rc=$?
+    set -e
+    if [[ $rc -ne 0 ]]; then
+      echo "*** $t FAILED (exit $rc)"
+      failed=1
+      diagnose "$t"
+      kill_leftovers
+    fi
+  done
+  if [[ $failed -eq 0 ]]; then echo "ALL-QNX-TESTS-PASSED"; else
+    say "some tests failed: copy everything above and send it to Claude"; return 1; fi
 }
 
 cmd_info() {
@@ -197,5 +241,6 @@ case "${1:-}" in
   trace) shift; cmd_trace "$@" ;;
   vm-stop) cmd_vm_stop ;;
   all) cmd_build; cmd_vm; cmd_deploy; cmd_test; cmd_info ;;
-  *) sed -n '2,21p' "$0"; exit 1 ;;
+  check) cmd_build; vm_running || boot_vm; cmd_deploy; cmd_test; cmd_info ;;
+  *) sed -n '2,22p' "$0"; exit 1 ;;
 esac
