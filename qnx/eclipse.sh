@@ -12,6 +12,7 @@
 #   qnx/eclipse.sh fly [args]        fly a mission from this host against the target
 #   qnx/eclipse.sh timing            run the deadline benchmark on the target
 #   qnx/eclipse.sh trace [secs]      record a kernel event trace during a mission
+#   qnx/eclipse.sh vm-start          boot the existing target again (no rebuild)
 #   qnx/eclipse.sh vm-stop           shut the target down
 #
 # Environment: QNX_SDP (default ~/qnx800), ECLIPSE_VM_DIR (default ~/eclipse-qnx-vm),
@@ -42,11 +43,25 @@ sdp_env() {
   fi
 }
 
+vm_running() {
+  local pidf="$VM_DIR/output/qemu.pid"
+  [[ -f "$pidf" ]] && kill -0 "$(cat "$pidf")" 2>/dev/null
+}
+
 target_ip() {
   if [[ -n "${ECLIPSE_TARGET_IP:-}" ]]; then echo "$ECLIPSE_TARGET_IP"; return; fi
   [[ -d "$VM_DIR" ]] || die "no VM yet: run '$0 vm' first"
+  vm_running || die "the QNX VM is not running: start it with '$0 vm-start'"
+  local cache="$VM_DIR/target_ip" ip=""
+  if [[ -f "$cache" ]]; then
+    ip=$(cat "$cache")
+    if ssh "${SSH_OPTS[@]}" -o ConnectTimeout=3 "root@$ip" true 2>/dev/null; then echo "$ip"; return; fi
+  fi
   sdp_env
-  (cd "$VM_DIR" && mkqnximage --getip) | tail -n1 | tr -d '[:space:]'
+  ip=$( (cd "$VM_DIR" && mkqnximage --getip 2>/dev/null) | tail -n1 | tr -d '[:space:]')
+  [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "VM is running but its IP was not found; look at '$VM_DIR/output/qemu.out' or set ECLIPSE_TARGET_IP"
+  echo "$ip" > "$cache"
+  echo "$ip"
 }
 
 on_target() { ssh "${SSH_OPTS[@]}" "root@$(target_ip)" "$@"; }
@@ -62,25 +77,37 @@ cmd_build() {
   ls -1 "$STAGE/bin"
 }
 
-cmd_vm() {
+boot_vm() {
   sdp_env
-  [[ -f "$KEY" ]] || { say "creating ssh key $KEY"; ssh-keygen -q -t ed25519 -N '' -f "$KEY"; }
-  mkdir -p "$VM_DIR"
   cd "$VM_DIR"
-  say "building a QEMU QNX 8.0 image in $VM_DIR (first time takes a few minutes)"
-  # --ssh-ident lets root log in with our key (default image users: root/root, qnxuser/qnxuser)
-  mkqnximage --type=qemu --arch="$ARCH" --hostname=eclipse --ssh-ident="$KEY.pub" --build
-  say "booting it headless"
-  mkqnximage --run=-h
+  if vm_running; then say "VM already running"; else
+    say "booting the QNX VM headless"
+    rm -f "$VM_DIR/target_ip"
+    # own session: a Ctrl+C in this terminal later must not kill the VM
+    setsid mkqnximage --run=-h < /dev/null
+  fi
   say "waiting for the target to come up"
   for _ in $(seq 1 60); do
     ip=$(mkqnximage --getip 2>/dev/null | tail -n1 | tr -d '[:space:]') || true
-    if [[ -n "$ip" ]] && ssh "${SSH_OPTS[@]}" "root@$ip" true 2>/dev/null; then
+    if [[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && ssh "${SSH_OPTS[@]}" "root@$ip" true 2>/dev/null; then
+      echo "$ip" > "$VM_DIR/target_ip"
       say "target is up at $ip"; return 0
     fi
     sleep 5
   done
-  die "target did not answer on ssh; check '(cd $VM_DIR && mkqnximage --getip)' and the VM console"
+  die "target did not answer on ssh; see '$VM_DIR/output/qemu.out' (the VM console)"
+}
+
+cmd_vm() {
+  sdp_env
+  [[ -f "$KEY" ]] || { say "creating ssh key $KEY"; ssh-keygen -q -t ed25519 -N '' -f "$KEY"; }
+  mkdir -p "$VM_DIR"
+  if vm_running; then (cd "$VM_DIR" && mkqnximage --stop) || true; fi
+  cd "$VM_DIR"
+  say "building a QEMU QNX 8.0 image in $VM_DIR (first time takes a few minutes)"
+  # --ssh-ident lets root log in with our key (default image users: root/root, qnxuser/qnxuser)
+  mkqnximage --type=qemu --arch="$ARCH" --hostname=eclipse --ssh-ident="$KEY.pub" --build
+  boot_vm
 }
 
 cmd_deploy() {
@@ -153,11 +180,12 @@ cmd_trace() {
   "$PY" "$REPO/qnx/trace_summary.py" "$out/eclipse_trace.txt" || true
 }
 
-cmd_vm_stop() { sdp_env; (cd "$VM_DIR" && mkqnximage --stop); say "target stopped"; }
+cmd_vm_stop() { sdp_env; (cd "$VM_DIR" && mkqnximage --stop); rm -f "$VM_DIR/target_ip"; say "target stopped"; }
 
 case "${1:-}" in
   build) cmd_build ;;
   vm) cmd_vm ;;
+  vm-start) boot_vm ;;
   ip) target_ip ;;
   deploy) cmd_deploy ;;
   test) cmd_test ;;
@@ -169,5 +197,5 @@ case "${1:-}" in
   trace) shift; cmd_trace "$@" ;;
   vm-stop) cmd_vm_stop ;;
   all) cmd_build; cmd_vm; cmd_deploy; cmd_test; cmd_info ;;
-  *) sed -n '2,20p' "$0"; exit 1 ;;
+  *) sed -n '2,21p' "$0"; exit 1 ;;
 esac
