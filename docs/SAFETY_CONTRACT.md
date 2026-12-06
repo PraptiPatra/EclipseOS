@@ -20,14 +20,15 @@ mode machine) and [`flight/src/apps/eclipse_shield.cpp`](../flight/src/apps/ecli
 
 | # | Guarantee | Why it exists | How it is achieved | Test |
 |---|---|---|---|---|
-| T1 | **Every control step receives a command before Shield's decision deadline** (default 150 ms after the measurement arrives) — whether the planner is healthy, slow, hung, crashed or starved of CPU. | A late command is as bad as a wrong one in a real-time system. | Every wait in Shield is bounded (`TimerTimeout` + `MsgReceive` on QNX). Shield decides a 20 ms guard interval before the deadline (10 ms until the QNX benchmark showed it too thin, ENGINEERING_NOTES §12); if no valid proposal has arrived by then, it issues the fallback. | `test_shield_process` B, `test_core_process` B/C |
+| T1 | **Every control step receives a command before Shield's decision deadline** (default 150 ms after the measurement arrives) — whether the planner is healthy, slow, hung, crashed or starved of CPU. | A late command is as bad as a wrong one in a real-time system. | Every wait in Shield is bounded (`TimerTimeout` + `MsgReceive` on QNX). Shield decides a 20 ms guard interval before the deadline (10 ms until the QNX benchmark showed it too thin, ENGINEERING_NOTES §12); if no valid proposal has arrived by then, it issues the fallback. | `test_shield_process` B, `test_core_process` B/C; on QNX 8.0: 0 late decisions in 5,740 steps under CPU overload, with and without the planner's CPU budget (guard 20 ms) ([TIMING.md](TIMING.md)) |
 | T2 | **Shield never blocks on the planner.** | If Shield waited for a crashed planner it would freeze with it. | Core *sends* proposals to Shield; Shield replies instantly and never sends a blocking message to Core. | `test_core_process` B (Core in an infinite loop; Shield still decides on time) |
 | T3 | **A planner failure is detected within the heartbeat timeout** (default 1000 ms). | Silent failures must become visible. | Core's heartbeat thread pulses only while the planning loop makes progress, so a *hang* stops the heartbeat even though the process is alive. | `test_shield_process` C, `test_core_process` B |
 | T4 | **Shield requests a restart of a failed planner and resumes using it when its heartbeat returns.** | Recovery of operations, not just survival. | `RESTART_CORE` pulse to `eclipse_launcher`; planner marked alive on the next heartbeat. | `test_shield_process` C/D, `test_core_process` C |
 | T5 | **A crash of the planner cannot corrupt Shield.** | Fault containment. | Separate processes with separate address spaces (QNX microkernel memory protection). | `test_core_process` C (Core killed by SIGSEGV) |
-| T6 | **Shield runs at a higher priority than the planner** (50 vs 20). | Heavy planning or a runaway planner must not delay safety decisions. | `SCHED_FIFO` priorities; on QNX the scheduler preempts lower-priority threads. | Measured in Stage 4 on QNX |
-
-| T7 | **The planner keeps a guaranteed share of the CPU** (default 20 ms every 100 ms) even when a runaway task runs at a priority above it. | Without it, a CPU overload silences the planner for its whole duration, and Shield can only keep the spacecraft safe, not productive. | Eclipse Core's planning thread is a POSIX sporadic server (`SCHED_SPORADIC`): priority 35 for its budget, then 20. Because its budget is capped, it can never starve anything below priority 35 either. Its heartbeat thread runs at 34. | `experiments` ablation `C2_predictive_nosporadic` (Linux emulation); measured on QNX in Stage 4 |
+| T6 | **Shield runs at a higher priority than the planner** (50 vs 20). | Heavy planning or a runaway planner must not delay safety decisions. | `SCHED_FIFO` priorities; on QNX the scheduler preempts lower-priority threads. | QNX 8.0: worst decision 100.2 ms with 4 busy priority-30 threads on every CPU ([TIMING.md](TIMING.md)) |
+| T7 | **The planner keeps a guaranteed share of the CPU** (default 20 ms every 100 ms) even when a runaway task runs at a priority above it. | Without it, a CPU overload silences the planner for its whole duration, and Shield can only keep the spacecraft safe, not productive. | Eclipse Core's planning thread is a POSIX sporadic server (`SCHED_SPORADIC`): priority 35 for its budget, then 20. Because its budget is capped, it can never starve anything below priority 35 either. Its heartbeat thread runs at 34. | `experiments` ablation `C2_predictive_nosporadic`; QNX 8.0 timing: with the budget the planner was used on every step under overload (0 of 2,870 fallbacks), without it on almost none (2,849 fallbacks) ([TIMING.md](TIMING.md)) |
+| T8 | **A process blocked on Shield can always be killed.** | On QNX a client waiting for a reply (REPLY-blocked) cannot die, not even from `SIGKILL`, until the server answers. A crashed Core stuck that way can never be restarted. | Shield's channel uses `_NTO_CHF_UNBLOCK`; when the kernel reports an unblock (a signal or timeout on the client), Shield answers that client at once with `ETIMEDOUT`. Found on QNX during bring-up (ENGINEERING_NOTES §10). | `test_core_process` C on QNX (Core killed by SIGSEGV, restarted within 10 s) |
+| T9 | **A planner crash costs bounded time and disk.** | A full core dump of a crashed process can take seconds of disk I/O and fill the target's small disk. | Core caps its own dump size with `RLIMIT_CORE` (1 MB by default, `ECLIPSE_CORE_DUMP_KB`). | `test_core_process` C |
 
 ### Restart policy (eclipse_launcher)
 
@@ -54,9 +55,9 @@ mode machine) and [`flight/src/apps/eclipse_shield.cpp`](../flight/src/apps/ecli
 During development the stack also runs on Linux. With the injected overload (4 busy
 `SCHED_FIFO` threads on 4 CPUs), Linux's real-time throttling (`sched_rt_runtime_us` =
 950 ms per second) periodically pauses **all** real-time threads, Shield included. We
-measured Shield decisions up to about 40 ms past the 150 ms deadline there. QNX has no such
-global throttling, and T1 and T6 are measured on QNX 8.0 (Stage 4). This is one concrete
-reason the project targets an RTOS.
+measured 260 late decisions out of 2,870 there when the planner had no CPU budget (worst
+160.9 ms). QNX has no such global throttling: the same runs on QNX 8.0 gave 0 late decisions
+(worst 142.0 ms, [TIMING.md](TIMING.md)). This is one concrete reason the project targets an RTOS.
 
 ## Part B — Command rules
 
@@ -107,6 +108,21 @@ executed unchecked, the mode machine does not force SAFE, and when no proposal a
 crashed, hung or starved) nothing new is commanded, so the spacecraft keeps executing its
 last command. Comparing missions with and without Shield measures what Shield is worth; see
 `docs/RESULTS.md` §3.
+
+## Part F — Operator interface `/dev/eclipse`
+
+On QNX the gateway is also a resource manager: it serves `/dev/eclipse/status`,
+`telemetry` and `events` (read-only) and `/dev/eclipse/fault` (write-only), so a QNX shell
+can inspect the flight software with `cat` and inject test faults with `echo`.
+
+- The files are served by their own thread. QNX handles each request at the priority of the
+  process that sent it (a shell runs at 10), far below Shield (50) and the planner (35/20), so
+  reading them cannot delay the flight path.
+- A write to `fault` only accepts `crash`, `hang`, `overload [1-16]` or `clear`; anything
+  else is refused with `EINVAL`. Injected faults go through the same path as faults from the
+  simulator, so Shield sees no difference.
+- Shield itself exposes no files and accepts no commands from them: the operator interface
+  cannot switch Shield off or bypass its rules.
 
 ## Assumptions
 
