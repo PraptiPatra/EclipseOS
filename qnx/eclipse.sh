@@ -205,17 +205,43 @@ cmd_fly() {
   "$PY" -m eclipse_link.fly --host "$ip" --port 7700 "$@"
 }
 
+# The twin reaches the gateway over TCP, i.e. through QNX's network stack (io-sock), whose
+# threads run at priority 21 by default: below the injected load (30), so the overload would cut
+# the link. On a spacecraft the comm link sits above background work, so put io-sock at 41
+# (above load 30 and Core, below Shield 50). qnx.priority is documented as a startup tunable,
+# so a live sysctl may be refused; slay -P re-prioritises the running process instead.
+IOSOCK_PRIO=41
+iosock_prios() {  # "prio count" pairs for io-sock's threads, most common first
+  on_target "pidin" 2>/dev/null | awk '$3 ~ /io-sock/ {p=$4; gsub(/[^0-9]/,"",p); if (p!="") n[p]++}
+    END {for (p in n) print p, n[p]}' | sort -k2,2nr
+}
+iosock_ok() {  # true when the most common io-sock thread priority is at least IOSOCK_PRIO
+  local top; top=$(iosock_prios | head -1 | cut -d' ' -f1)
+  [[ -n "$top" && "$top" -ge "$IOSOCK_PRIO" ]]
+}
+raise_iosock_priority() {
+  say "io-sock thread priorities before: $(iosock_prios | awk '{printf "%s (x%s) ", $1, $2}')"
+  iosock_ok && { say "io-sock already at priority >= $IOSOCK_PRIO"; return 0; }
+  local how
+  for how in "sysctl -w qnx.priority=$IOSOCK_PRIO" "sysctl qnx.priority=$IOSOCK_PRIO" \
+             "slay -f -P ${IOSOCK_PRIO}r io-sock" "slay -P ${IOSOCK_PRIO}r io-sock"; do
+    local out; out=$(on_target "$how" 2>&1) || true
+    sleep 1
+    if iosock_ok; then
+      say "io-sock threads now at priority $IOSOCK_PRIO (via: $how)"
+      say "io-sock thread priorities after: $(iosock_prios | awk '{printf "%s (x%s) ", $1, $2}')"
+      return 0
+    fi
+    say "  tried '$how': not enough${out:+ ($(echo "$out" | tr '\n' ' ' | cut -c1-160))}"
+  done
+  say "io-sock thread priorities after: $(iosock_prios | awk '{printf "%s (x%s) ", $1, $2}')"
+  on_target "pidin -p io-sock" 2>&1 | head -20 || true
+  return 1
+}
+
 cmd_timing() {
   local ip; ip=$(target_ip)
-  # The twin reaches the gateway over TCP, i.e. through QNX's network stack (io-sock), whose
-  # packet threads run at priority 21 by default: below the injected load (30), so overload
-  # would cut the link. On a spacecraft the comm link sits above background work; put
-  # io-sock at 41 (above load 30 and Core, below Shield 50).
-  if on_target "sysctl -w qnx.priority=41" >/dev/null 2>&1; then
-    say "io-sock packet threads now at priority $(on_target 'sysctl -n qnx.priority' | tr -d '[:space:]')"
-  else
-    say "warning: could not raise io-sock priority (sysctl qnx.priority); the overload may cut the link"
-  fi
+  raise_iosock_priority || die "io-sock is still below the injected load, so the overload would cut the link and freeze the VM. Nothing was run. Copy everything above and send it to Claude."
   cd "$REPO/ground"
   "$PY" -m eclipse_lab.timing run --host "$ip" --out "$REPO/results/timing/qnx.json" --seeds "${1:-1-5}"
   "$PY" -m eclipse_lab.timing compare "$REPO/results/timing/linux.json" "$REPO/results/timing/qnx.json" \
