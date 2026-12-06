@@ -290,7 +290,10 @@ void Shield::run() {
         ch->reply_error(r.handle, ENOSYS);
       }
     } else if (r.kind == ipc::RecvResult::Unblock) {
-      // nobody waits on Shield for long; nothing to clean up
+      // Shield answers every request at once, so this is normally a request already answered;
+      // releasing it anyway guarantees no client can ever be left blocked on Shield (QNX holds
+      // an unblocking client until its server replies). A stale handle just returns an error.
+      ch->reply_error(r.handle, ETIMEDOUT);
     } else if (r.kind == ipc::RecvResult::Error) {
       rt::log(kWho, "receive error: %s", std::strerror(r.err));
       rt::sleep_ns(10 * kMs);

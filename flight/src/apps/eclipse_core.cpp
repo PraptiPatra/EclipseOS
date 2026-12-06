@@ -74,8 +74,7 @@ void fault_thread(ipc::Channel* ch) {
         rt::log(kWho, "FAULT INJECTION: simulated crash (SIGSEGV)");
         std::signal(SIGSEGV, SIG_DFL);
         // A genuine invalid memory access, like a real defect: the MMU faults and the kernel
-        // delivers SIGSEGV synchronously. (A software raise() is handled differently by QNX's
-        // crash-dump path and is not what a real bug looks like.)
+        // delivers SIGSEGV synchronously.
         *static_cast<volatile int*>(g_null_target) = 1;
         raise(SIGSEGV);  // not reached
       } else if (r.code == kPulseInjectHang) {

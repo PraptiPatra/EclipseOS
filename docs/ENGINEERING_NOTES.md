@@ -157,3 +157,32 @@ choosing fairness over deadlines.
 **What we did.** Nothing in the code: this is the reason EclipseOS targets QNX. The same
 benchmark ([TIMING.md](TIMING.md)) runs on QNX 8.0, where priorities are strict and no
 global throttle exists. The real-time claim rests on the QNX measurement.
+
+## 10. On QNX, a crashed process that even SIGKILL could not remove
+
+**Symptom.** The first time the tests ran on real QNX 8.0, every test passed except one:
+after a crash was injected into Eclipse Core, Core never exited. It was still there
+10 seconds later, and even `SIGKILL` could not remove it within 5 seconds. Shield coped:
+it detected the lost heartbeat in about 1 s, kept commanding on time, and asked for a
+restart with back-off.
+
+**Cause.** At the moment of the crash, Core was waiting for an answer from the gateway
+(QNX state `REPLY`). QNX servers created with `name_attach()` are told when a waiting
+client wants to leave, through an *unblock pulse* (`_NTO_CHF_UNBLOCK`). The kernel then
+keeps the client blocked **until the server releases it**, so the server never answers a
+client that no longer exists. The real gateway released such clients. The **test's fake
+gateway** ignored the pulse, so the dying Core could not finish dying. Linux has no such
+protocol, so the bug was invisible there.
+
+**Fix.** The fake gateway now releases unblocked clients, as the real one does. Shield
+also releases them, as a rule, even though it always answers at once. The rule for every
+EclipseOS server is now explicit: **always answer an unblock pulse**.
+
+**Also found on the way.**
+- Release builds compile out `assert()`. A test whose message sends were inside asserts
+  silently did nothing. All tests now use always-on checks.
+- QNX reserves message types up to `0x1FF` for system I/O. A test message that started
+  with the number 21 was correctly refused. The refusal is now a test of its own.
+- Core caps its crash dump at 1 MB (`RLIMIT_CORE`), so a crash costs milliseconds of
+  dumping, not seconds, before a restart.
+
