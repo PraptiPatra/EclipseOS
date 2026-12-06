@@ -1,0 +1,597 @@
+// Mission Control HUD. Everything on screen comes from one of three places, labelled as such:
+//   real:      orbit geometry, Sun, Earth rotation, ground stations, satellite catalogue, imagery
+//   modelled:  power, attitude, link budget (simple physical models)
+//   demo:      flight-software state (Shield, planner, QNX process table), until the backend is wired
+import * as THREE from "three";
+import type { World, CameraMode } from "../scene/world";
+import type { SimClock } from "../astro";
+import { STATIONS } from "../scene/layers";
+import { DemoFlight, type Fault } from "../demo";
+import { Payload, markReceived, type Scene } from "../imagery/payload";
+import { Feed } from "../imagery/feed";
+import { Viewer } from "../imagery/viewer";
+import { LandMask, describePlace, formatLatLon } from "../imagery/geo";
+import { stats as tileStats } from "../imagery/tiles";
+import { forecast, type Forecast } from "../predict";
+import { MiniMap } from "./minimap";
+import { Timeline } from "./timeline";
+
+const pad = (n: number, w = 2) => String(Math.floor(n)).padStart(w, "0");
+const hms = (s: number) => `${pad(s / 3600)}:${pad((s % 3600) / 60)}:${pad(s % 60)}`;
+const D2R = Math.PI / 180;
+
+export class Hud {
+  private root: HTMLElement;
+  private flight = new DemoFlight();
+  private payload: Payload;
+  private feed = new Feed();
+  private viewer: Viewer;
+  private minimap: MiniMap;
+  private timeline = new Timeline();
+  private fc: Forecast | null = null;
+  private fcAt = -1e15;
+  private lastMin = -1;
+  private lastCapture = -1e15;
+  private captureTimes: number[] = [];
+  private autoTask = true;
+  private prevRange = 0;
+  private sub = "EPS";
+  private labels: { sat: HTMLElement; iss: HTMLElement; stations: HTMLElement[] };
+  private lastSimMs = 0;
+  private dl: HTMLCanvasElement;
+  private seeded = false;
+  private showLabels = true;
+  private q = <T extends HTMLElement = HTMLElement>(s: string) => this.root.querySelector(s) as T;
+
+  constructor(private world: World, private clock: SimClock, root: HTMLElement) {
+    this.root = root;
+    const land = new LandMask();
+    this.payload = new Payload(land);
+    this.viewer = new Viewer(() => this.payload.received);
+    this.minimap = new MiniMap(world.orbit);
+    this.payload.onEvent = (text, level) => this.flight.log(this.met(), text, level);
+    this.payload.onChange = () => this.renderArchive();
+    root.innerHTML = this.template();
+    this.q("#feedSlot").appendChild(this.feed.el);
+    this.q("#mapSlot").appendChild(this.minimap.el);
+    this.q("#tlSlot").appendChild(this.timeline.el);
+    this.dl = this.q<HTMLCanvasElement>("#dlCanvas");
+    this.labels = {
+      sat: this.mk(`<i></i><b>ECLIPSE-1</b><small></small>`, "lbl lbl-sat"),
+      iss: this.mk(`<i></i><b>ISS</b>`, "lbl lbl-iss"),
+      stations: STATIONS.map((s) => this.mk(`<i></i><b>${s.name.toUpperCase()}</b>`, "lbl lbl-gs")),
+    };
+    this.bind();
+    this.flight.log(0, "acquisition of signal, telemetry nominal", "good");
+  }
+
+  private mk(html: string, cls: string): HTMLElement {
+    const e = document.createElement("div");
+    e.className = cls;
+    e.innerHTML = html;
+    e.setAttribute("aria-hidden", "true");
+    this.root.appendChild(e);
+    return e;
+  }
+
+  private met(): number { return this.clock.met / 60; }
+
+  private template(): string {
+    const subtabs = ["EPS", "ADCS", "COMMS", "OBC"].map((t) => `<button class="stab" data-sub="${t}" aria-pressed="${t === "EPS"}">${t}</button>`).join("");
+    const cams: [CameraMode, string][] = [["earth", "GLOBE"], ["track", "SATELLITE"], ["cinematic", "CINEMATIC"], ["chase", "CHASE"]];
+    const layerNames = [["grid", "Lat/lon grid"], ["stations", "Ground stations"], ["track", "Ground track"], ["orbit", "Orbit"], ["footprint", "Sensor footprint"], ["terminator", "Day/night line"], ["catalog", "All satellites"], ["labels", "Labels"]];
+    return `
+    <header class="bar">
+      <div class="brand"><span class="logo"></span><div><b>ECLIPSE<em>OS</em></b><small>MISSION CONTROL · ECLIPSE-1</small></div></div>
+      <div class="clock">
+        <div><small>UTC</small><b id="utc">--</b><span id="date">--</span></div>
+        <div><small>MET</small><b id="met">--</b></div>
+        <div><small>ORBIT</small><b id="orbit">--</b></div>
+      </div>
+      <div class="status" id="status"></div>
+      <div class="warp" role="group" aria-label="Time warp">
+        <button data-speed="0" title="Pause (space)">❚❚</button>
+        <button data-speed="1">1×</button><button data-speed="10">10×</button>
+        <button data-speed="60">60×</button><button data-speed="300">300×</button>
+      </div>
+    </header>
+
+    <aside class="col left">
+      <section class="panel">
+        <h2>VEHICLE STATE <span class="src">REAL GEOMETRY</span></h2>
+        <div class="kv4">
+          <div><small>LAT</small><b id="lat">--</b></div><div><small>LON</small><b id="lon">--</b></div>
+          <div><small>ALT</small><b id="alt">--</b></div><div><small>VEL</small><b id="vel">--</b></div>
+        </div>
+        <div class="place" id="place">--</div>
+        <div class="sunrow"><span class="dot" id="sunDot"></span><b id="sunState">--</b><span id="sunNext">--</span></div>
+        <div class="kv3">
+          <div><small>BETA</small><b id="beta">--</b></div>
+          <div><small>INCL</small><b>${(this.world.orbit.incl / D2R).toFixed(2)}°</b></div>
+          <div><small>PERIOD</small><b>${(this.world.orbit.periodS / 60).toFixed(1)} m</b></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <nav class="stabs" role="group" aria-label="Subsystem">${subtabs}</nav>
+        <div id="subBody" class="subbody"></div>
+      </section>
+
+      <section class="panel shield" id="shield">
+        <h2>ECLIPSE SHIELD <span class="src">DEMO</span>
+          <label class="switch"><input type="checkbox" id="shieldOn" checked><span></span></label>
+        </h2>
+        <div class="sstate" id="sstate">--</div>
+        <div class="swhy" id="swhy">--</div>
+        <svg class="spark" viewBox="0 0 260 46" preserveAspectRatio="none" role="img" aria-label="Decision time of the last 60 control steps">
+          <line x1="0" y1="6.6" x2="260" y2="6.6" class="deadline"></line>
+          <polyline id="spark" points=""></polyline>
+        </svg>
+        <div class="kv3 tight">
+          <div><small>WORST</small><b id="worst">--</b></div>
+          <div><small>LATE</small><b id="late">0</b></div>
+          <div><small>RESTARTS</small><b id="rst">0</b></div>
+        </div>
+        <div class="faults">
+          <button data-fault="crash">CRASH</button>
+          <button data-fault="hang">HANG</button>
+          <button data-fault="overload" aria-pressed="false">OVERLOAD</button>
+        </div>
+      </section>
+    </aside>
+
+    <aside class="col right">
+      <section class="panel">
+        <h2>PAYLOAD · LIVE NADIR <span class="src">REAL IMAGERY</span></h2>
+        <div id="feedSlot" class="feedslot"></div>
+        <div class="feedbar">
+          <span id="feedSrc">--</span>
+          <label class="chk"><input type="checkbox" id="autoTask" checked> AUTO-TASK</label>
+          <button id="capture" class="primary">CAPTURE</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>DOWNLINK <span id="dlState" class="src">NO CONTACT</span></h2>
+        <div class="dlrow">
+          <canvas id="dlCanvas" width="192" height="192"></canvas>
+          <div class="dlinfo">
+            <b id="dlName">—</b>
+            <div class="prog"><i id="dlBar"></i></div>
+            <div class="kv2">
+              <div><small>RATE</small><b id="dlRate">--</b></div>
+              <div><small>Eb/N0</small><b id="dlEb">--</b></div>
+              <div><small>PACKETS</small><b id="dlPk">--</b></div>
+              <div><small>QUEUE</small><b id="dlQ">--</b></div>
+            </div>
+          </div>
+        </div>
+        <div class="nextpass" id="nextPass">--</div>
+      </section>
+
+      <section class="panel grow">
+        <h2>GROUND ARCHIVE <span id="archCount" class="src">0</span></h2>
+        <div class="archive" id="archive"><p class="empty">Scenes appear here once they are downlinked to a ground station.</p></div>
+      </section>
+    </aside>
+
+    <footer class="dock">
+      <div id="mapSlot" class="mapslot"></div>
+      <div class="dockmid">
+        <div id="tlSlot" class="tlslot"></div>
+        <div class="dockrow">
+          <div class="seg" role="group" aria-label="Camera">${cams.map(([m, l], i) => `<button data-cam="${m}" title="Key ${i + 1}">${l}</button>`).join("")}</div>
+          <details class="layers"><summary>LAYERS</summary><div>${layerNames.map(([k, l]) => `<label><input type="checkbox" data-layer="${k}" checked> ${l}</label>`).join("")}</div></details>
+          <span class="credit">Imagery: Sentinel-2 cloudless by EOX (Copernicus) · NASA GIBS, Blue Marble, Black Marble · NASA SVS stars · CelesTrak TLEs</span>
+        </div>
+      </div>
+      <div class="events" id="events" aria-live="polite"></div>
+    </footer>`;
+  }
+
+  private bind(): void {
+    this.root.querySelectorAll<HTMLButtonElement>("[data-speed]").forEach((b) => b.addEventListener("click", () => this.setSpeed(Number(b.dataset.speed))));
+    this.root.querySelectorAll<HTMLButtonElement>("[data-cam]").forEach((b) => b.addEventListener("click", () => this.setCam(b.dataset.cam as CameraMode)));
+    this.root.querySelectorAll<HTMLButtonElement>(".stab").forEach((b) => b.addEventListener("click", () => {
+      this.sub = b.dataset.sub!;
+      this.root.querySelectorAll(".stab").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    }));
+    this.root.querySelectorAll<HTMLInputElement>("[data-layer]").forEach((c) => c.addEventListener("change", () => {
+      if (c.dataset.layer === "labels") this.showLabels = c.checked;
+      else this.world.layers.setVisible(c.dataset.layer!, c.checked);
+    }));
+    this.q<HTMLInputElement>("#shieldOn").addEventListener("change", (e) => {
+      this.flight.shieldOn = (e.target as HTMLInputElement).checked;
+      this.flight.log(this.met(), this.flight.shieldOn ? "Shield enabled" : "Shield DISABLED (ablation)", this.flight.shieldOn ? "good" : "warn");
+    });
+    this.root.querySelectorAll<HTMLButtonElement>("[data-fault]").forEach((b) => b.addEventListener("click", () => {
+      this.flight.inject(b.dataset.fault as Fault, this.met());
+      if (b.dataset.fault === "overload") b.setAttribute("aria-pressed", String(this.flight.overload));
+    }));
+    this.q<HTMLInputElement>("#autoTask").addEventListener("change", (e) => (this.autoTask = (e.target as HTMLInputElement).checked));
+    this.q("#capture").addEventListener("click", () => this.capture("operator request"));
+    this.q("#archive").addEventListener("click", (e) => {
+      const el = (e.target as HTMLElement).closest<HTMLElement>("[data-seq]");
+      if (!el) return;
+      const s = this.payload.scenes.find((x) => x.seq === Number(el.dataset.seq));
+      if (s) this.viewer.open(s);
+    });
+    addEventListener("keydown", (e) => {
+      if (this.viewer.isOpen || (e.target as HTMLElement).tagName === "INPUT") return;
+      if (e.key === " ") { e.preventDefault(); this.setSpeed(this.clock.paused ? 60 : 0); }
+      const cams: CameraMode[] = ["earth", "track", "cinematic", "chase"];
+      if (e.key >= "1" && e.key <= "4") this.setCam(cams[Number(e.key) - 1]);
+      if (e.key === "c") this.capture("operator request");
+    });
+    this.setSpeed(this.clock.speed);
+    this.setCam(this.world.mode);
+  }
+
+  setSpeed(s: number): void {
+    this.clock.paused = s === 0;
+    if (s > 0) this.clock.speed = s;
+    this.root.querySelectorAll<HTMLButtonElement>("[data-speed]").forEach((b) => {
+      const v = Number(b.dataset.speed);
+      b.setAttribute("aria-pressed", String(v === 0 ? this.clock.paused : !this.clock.paused && v === this.clock.speed));
+    });
+  }
+
+  setCam(m: CameraMode): void {
+    this.world.setMode(m);
+    this.root.querySelectorAll<HTMLButtonElement>("[data-cam]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.cam === m)));
+  }
+
+  // ---- geometry helpers --------------------------------------------------------------------
+  private sunElevAtNadir(): number {
+    return Math.asin(THREE.MathUtils.clamp(this.world.satPos.clone().normalize().dot(this.world.sun), -1, 1)) / D2R;
+  }
+  private heading(): number {
+    const s = this.world.state;
+    const p = new THREE.Vector3();
+    const d = new Date(this.clock.ms + 5000);
+    this.world.orbit.state(d, p);
+    const [x, y, z] = [p.x, -p.z, p.y];
+    const r = Math.hypot(x, y, z);
+    const lat2 = Math.asin(z / r);
+    const lon2 = Math.atan2(y, x) - (this.world.earth.spin.rotation.y + (5 / 86164) * Math.PI * 2);
+    const lat1 = s.lat * D2R, lon1 = s.lon * D2R;
+    const dl = lon2 - lon1;
+    return Math.atan2(Math.sin(dl) * Math.cos(lat2), Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dl));
+  }
+
+  private capture(reason: string, at?: { t: Date; lat: number; lon: number; sunElev: number; orbit: number }): Scene | null {
+    const s = this.world.state;
+    const o = at ?? { t: this.clock.date, lat: s.lat, lon: s.lon, sunElev: this.sunElevAtNadir(), orbit: s.orbitNumber };
+    const sc = this.payload.capture({ ...o, reason });
+    if (sc) { this.lastCapture = o.t.getTime(); this.captureTimes.push(o.t.getTime()); }
+    return sc;
+  }
+
+  /** Scenes from the previous two orbits, already on the ground when the session opens. */
+  private async seedArchive(): Promise<void> {
+    this.seeded = true;
+    const orbit = this.world.orbit;
+    const now = this.clock.ms;
+    const p = new THREE.Vector3(), sun = new THREE.Vector3();
+    const picks: { t: Date; lat: number; lon: number; sunElev: number; orbit: number }[] = [];
+    const { sunDirection, subPoint } = await import("../astro");
+    let lastT = -1e15;
+    for (let k = 2 * orbit.periodS; k > 600 && picks.length < 4; k -= 30) {
+      const t = new Date(now - k * 1000);
+      orbit.state(t, p);
+      sunDirection(t, sun);
+      const el = Math.asin(p.clone().normalize().dot(sun)) / D2R;
+      if (el < 18) continue;
+      const sp = subPoint(p, t);
+      if (!this.payload.isLand(sp.lat, sp.lon)) continue;
+      if (t.getTime() - lastT < 14 * 60_000) continue;
+      if (describePlace(sp.lat, sp.lon).km > 400 && picks.length < 2) continue;
+      lastT = t.getTime();
+      picks.push({ t, lat: sp.lat, lon: sp.lon, sunElev: el, orbit: Math.max(1, this.world.state.orbitNumber - Math.ceil(k / orbit.periodS)) });
+    }
+    const log = this.payload.onEvent;
+    this.payload.onEvent = undefined;   // history, not live events
+    for (const pk of picks) {
+      let sc: Scene | null = null;
+      while (!(sc = this.capture("pre-planned (previous orbit)", pk))) await new Promise((r) => setTimeout(r, 300));
+      while (sc.state === "processing") await new Promise((r) => setTimeout(r, 200));
+      if (sc.state === "stored") markReceived(sc, STATIONS[(sc.seq * 4) % STATIONS.length].name, new Date(pk.t.getTime() + 22 * 60_000));
+    }
+    this.payload.onEvent = log;
+    this.flight.log(this.met(), `ground archive: ${picks.length} scenes from previous orbits`, "info");
+    this.renderArchive();
+  }
+
+  // ---- per frame ---------------------------------------------------------------------------
+  update(nowMs: number): void {
+    const w = this.world, s = w.state, f = this.flight, date = this.clock.date;
+    const simMs = this.clock.ms;
+    const dtSim = Math.max(0, (simMs - this.lastSimMs) / 1000);
+    this.lastSimMs = simMs;
+    const metMin = this.met();
+    const inShadow = s.sunlit < 0.5;
+    const sunElev = this.sunElevAtNadir();
+
+    if (!this.seeded && performance.now() > 2500) this.seedArchive();
+
+    // flight model, one control step per mission minute
+    const m = Math.floor(metMin);
+    if (m !== this.lastMin) {
+      this.lastMin = m;
+      f.storageMB = this.payload.storedMB;
+      f.step(metMin, inShadow, !!s.bestContact);
+    }
+    // imaging: the planner asks for IMAGE; the payload takes a scene over sunlit land every 5 min
+    const imaging = f.command === "IMAGE" && sunElev > 8 && this.payload.isLand(s.lat, s.lon);
+    if (this.autoTask && imaging && !this.payload.processing && simMs - this.lastCapture > 5 * 60_000) this.capture("planner: daylight over land");
+    this.payload.step(date, dtSim, s.bestContact ? { name: s.bestContact.name, elevation: s.bestContact.elevation, rangeKm: s.bestContact.rangeKm } : null, f.command === "DOWNLINK");
+
+    if (Math.abs(simMs - this.fcAt) > 5 * 60_000) {
+      this.fcAt = simMs;
+      this.fc = forecast(w.orbit, new Date(simMs - 20 * 60_000), 3.2, (a, b) => this.payload.isLand(a, b), 30);
+    }
+
+    // header
+    const iso = date.toISOString();
+    this.text("#utc", iso.slice(11, 19));
+    this.text("#date", iso.slice(0, 10));
+    this.text("#met", hms(this.clock.met));
+    this.text("#orbit", String(s.orbitNumber));
+    const link = this.payload.link;
+    this.q("#status").innerHTML = [
+      this.pill("LINK", s.bestContact ? (link.active ? "ok" : "info") : "off", s.bestContact ? s.bestContact.id : "LOS"),
+      this.pill("PWR", f.battery < 0.3 ? "warn" : "ok", `${Math.round(f.battery * 100)}%`),
+      this.pill("SHIELD", !f.shieldOn ? "warn" : f.decidedBy === "shield" ? "alert" : "ok", !f.shieldOn ? "OFF" : f.decidedBy === "shield" ? "ACTING" : "ARMED"),
+      this.pill("MODE", f.mode === "NOMINAL" ? "ok" : "warn", f.mode),
+    ].join("");
+
+    // vehicle
+    this.text("#lat", `${Math.abs(s.lat).toFixed(2)}° ${s.lat >= 0 ? "N" : "S"}`);
+    this.text("#lon", `${Math.abs(s.lon).toFixed(2)}° ${s.lon >= 0 ? "E" : "W"}`);
+    this.text("#alt", `${s.altKm.toFixed(1)} km`);
+    this.text("#vel", `${s.speedKms.toFixed(3)} km/s`);
+    this.text("#place", describePlace(s.lat, s.lon).label);
+    this.text("#beta", `${s.betaDeg.toFixed(1)}°`);
+    this.text("#sunState", inShadow ? "ECLIPSE" : "SUNLIGHT");
+    this.text("#sunNext", `${inShadow ? "sunrise" : "eclipse"} in ${s.minutesToShadow.toFixed(1)} min`);
+    this.q("#sunDot").className = `dot ${inShadow ? "dark" : "sun"}`;
+
+    this.renderSub(dtSim);
+    this.renderShield();
+
+    // payload feed
+    this.feed.update({ lat: s.lat, lon: s.lon, heading: this.heading(), sunElev, speed: this.clock.paused ? 1 : this.clock.speed, imaging: this.payload.processing, t: date, altKm: s.altKm }, nowMs);
+    this.text("#feedSrc", sunElev < -6 ? "VIIRS night · NASA" : "Sentinel-2 · EOX");
+
+    this.renderDownlink();
+    this.minimap.draw(date, w.sun, s, new Set(s.contacts.map((c) => c.index)));
+    this.timeline.draw(this.fc, simMs, this.captureTimes);
+    this.renderEvents();
+    this.renderLabels();
+    void tileStats;
+  }
+
+  private text(sel: string, t: string): void {
+    const e = this.q(sel);
+    if (e && e.textContent !== t) e.textContent = t;
+  }
+
+  private pill(k: string, cls: string, v: string): string {
+    return `<span class="pill ${cls}"><small>${k}</small>${v}</span>`;
+  }
+
+  private renderSub(dtSim: number): void {
+    const f = this.flight, s = this.world.state, L = this.payload.link;
+    const t = this.clock.ms / 1000;
+    let html = "";
+    if (this.sub === "EPS") {
+      const net = f.solarW - f.loadW;
+      html = `
+        <div class="bigrow"><b class="big">${(f.battery * 100).toFixed(1)}<small>%</small></b><span>BATTERY · 40 Wh Li-ion</span></div>
+        <div class="meter"><i style="width:${f.battery * 100}%"></i><em style="left:15%" title="Emergency reserve 15 %"></em><em style="left:30%" title="Low-power threshold 30 %"></em></div>
+        <div class="kv3">
+          <div><small>SOLAR</small><b>${f.solarW.toFixed(1)} W</b></div>
+          <div><small>LOAD</small><b>${f.loadW.toFixed(1)} W</b></div>
+          <div><small>NET</small><b class="${net < 0 ? "neg" : "pos"}">${net >= 0 ? "+" : ""}${net.toFixed(1)} W</b></div>
+          <div><small>BUS</small><b>${(7.4 + f.battery * 1.0).toFixed(2)} V</b></div>
+          <div><small>TEMP</small><b>${f.tempC.toFixed(1)} °C</b></div>
+          <div><small>STORAGE</small><b>${(this.payload.storedMB / 1000).toFixed(2)} GB</b></div>
+        </div>`;
+    } else if (this.sub === "ADCS") {
+      const err = 0.008 + 0.004 * Math.abs(Math.sin(t * 0.37)) + (this.flight.overload ? 0.01 : 0);
+      const rw = [1, 2, 3, 4].map((k) => Math.round(1800 + 900 * Math.sin(t * 0.004 * k + k)));
+      html = `
+        <div class="bigrow"><b class="big sm">NADIR</b><span>POINTING · SUN-TRACKING ARRAYS</span></div>
+        <div class="kv3">
+          <div><small>ERROR</small><b>${err.toFixed(3)}°</b></div>
+          <div><small>RATE</small><b>${(0.0632).toFixed(4)}°/s</b></div>
+          <div><small>STAR TRK</small><b>2/2 LOCK</b></div>
+          ${rw.map((r, i) => `<div><small>RW${i + 1}</small><b>${r} rpm</b></div>`).join("")}
+          <div><small>MTQ</small><b>DESAT</b></div>
+          <div><small>GPS</small><b>3D FIX</b></div>
+        </div>`;
+    } else if (this.sub === "COMMS") {
+      const c = s.bestContact;
+      let dop = 0;
+      if (c) {
+        const rr = this.prevRange && dtSim > 0 ? (c.rangeKm - this.prevRange) / dtSim : 0;
+        dop = (-rr / 299792.458) * 8212e6 / 1e3;
+        this.prevRange = c.rangeKm;
+      }
+      html = `
+        <div class="bigrow"><b class="big sm">${c ? c.id : "LOS"}</b><span>${c ? `${c.name} · X-band 8.2 GHz` : "no ground station in view"}</span></div>
+        <div class="kv3">
+          <div><small>ELEV</small><b>${c ? c.elevation.toFixed(1) + "°" : "--"}</b></div>
+          <div><small>RANGE</small><b>${c ? Math.round(c.rangeKm) + " km" : "--"}</b></div>
+          <div><small>DOPPLER</small><b>${c ? (dop >= 0 ? "+" : "") + dop.toFixed(1) + " kHz" : "--"}</b></div>
+          <div><small>RATE</small><b>${L.active ? L.rateMbps + " Mb/s" : "--"}</b></div>
+          <div><small>Eb/N0</small><b>${L.active ? L.ebn0.toFixed(1) + " dB" : "--"}</b></div>
+          <div><small>BER</small><b>${L.active ? L.ber.toExponential(0) : "--"}</b></div>
+        </div>`;
+    } else {
+      const hung = f.planner === "hung", down = f.planner === "crashed" || f.planner === "restarting";
+      const rows: [number, string, string, string, number, string][] = [
+        [1, "procnto-smp-instr", "—", "—", 0.6, "RUNNING"],
+        [8203, "eclipse_shield", "50", "FIFO", 0.4 + Math.random() * 0.2, f.decidedBy === "shield" ? "ACTING" : "READY"],
+        [4100, "io-sock", "41", "RR", 1.2 + Math.random(), "RECEIVE"],
+        [8199, "eclipse_gateway", "40", "FIFO", 0.8 + Math.random() * 0.4, "RECEIVE"],
+        [8211, "eclipse_core", "35", "FIFO", 2 + Math.random(), "REPLY"],
+        [8240, "planner", "20", "RR", hung ? 98 : down ? 0 : f.overload ? 3 + Math.random() * 2 : 9 + Math.random() * 4, hung ? "RUNNING ⚠" : down ? (f.planner === "crashed" ? "DEAD" : "SPAWN") : "RECEIVE"],
+        [8301, "devfs /dev/eclipse", "10", "RR", 0.1, "RECEIVE"],
+      ];
+      if (f.overload) for (let k = 0; k < 4; k++) rows.push([9000 + k, "load (injected)", "30", "FIFO", 95 + Math.random() * 4, "RUNNING"]);
+      html = `
+        <div class="bigrow"><b class="big sm">QNX 8.0</b><span>NEUTRINO RTOS · 4 CPU · pidin</span></div>
+        <table class="ptab"><thead><tr><th>PID</th><th>NAME</th><th>PRI</th><th>CPU</th><th>STATE</th></tr></thead><tbody>
+        ${rows.map(([pid, n, pr, pol, cpu, st]) => `<tr class="${st.includes("⚠") || st === "DEAD" ? "bad" : n.startsWith("load") ? "warn" : ""}"><td>${pid}</td><td>${n}</td><td>${pr}${pol !== "—" ? pol[0].toLowerCase() : ""}</td><td>${cpu.toFixed(1)}%</td><td>${st}</td></tr>`).join("")}
+        </tbody></table>`;
+    }
+    const body = this.q("#subBody");
+    if (body.dataset.last !== html) { body.innerHTML = html; body.dataset.last = html; }
+  }
+
+  private renderShield(): void {
+    const f = this.flight;
+    const alert = f.decidedBy === "shield" || !f.shieldOn && f.planner !== "ok";
+    this.q("#shield").classList.toggle("alert", alert);
+    this.q("#shield").classList.toggle("off", !f.shieldOn);
+    let st: string, why: string;
+    if (f.planner === "ok") {
+      st = f.overload ? "PLANNER LATE-SAFE" : "PLANNER IN CONTROL";
+      why = f.overload ? `CPU overload: planner decisions up to ${f.worstMs.toFixed(0)} ms, still inside 150 ms` : `planner commands ${f.command}; Shield checking every step`;
+    } else if (!f.shieldOn) {
+      st = "NO SAFETY NET";
+      why = f.planner === "hung" ? `planner hung: last command ${f.command} keeps running, no one is watching` : `planner ${f.planner}: last command ${f.command} still active`;
+    } else {
+      st = "SHIELD IN CONTROL";
+      why = `planner ${f.planner}; Shield commands ${f.command} at 130 ms, before the 150 ms deadline`;
+    }
+    this.text("#sstate", st);
+    this.text("#swhy", why);
+    const pts = f.decisionMs.map((ms, i) => `${(i / 59) * 260},${46 - Math.min(ms, 160) / 160 * 42}`).join(" ");
+    this.q("#spark").setAttribute("points", pts);
+    this.text("#worst", `${f.worstMs.toFixed(1)} ms`);
+    this.text("#late", String(f.late));
+    this.text("#rst", String(f.restarts));
+  }
+
+  private renderDownlink(): void {
+    const L = this.payload.link, s = this.world.state;
+    const sc = L.scene;
+    const st = this.q("#dlState");
+    st.textContent = L.active ? `AOS · ${L.station}` : s.bestContact ? `AOS · ${s.bestContact.id} · STANDBY` : "NO CONTACT";
+    st.className = `src ${L.active ? "live" : ""}`;
+    const g = this.dl.getContext("2d")!;
+    g.fillStyle = "#04080c";
+    g.fillRect(0, 0, 192, 192);
+    if (sc) {
+      // progressive reveal, scanline by scanline, as packets arrive
+      const rows = Math.floor(sc.progress * 192);
+      g.drawImage(sc.canvas, 0, 0, sc.canvas.width, (rows / 192) * sc.canvas.height, 0, 0, 192, rows);
+      g.fillStyle = "rgba(111,227,255,0.9)";
+      g.fillRect(0, rows, 192, 1.5);
+      for (let k = 0; k < 40; k++) {
+        g.fillStyle = `rgba(111,227,255,${Math.random() * 0.1})`;
+        g.fillRect(Math.random() * 192, rows + 2 + Math.random() * (190 - rows), 20 + Math.random() * 40, 1);
+      }
+      this.text("#dlName", `S${pad(sc.seq, 4)} · ${sc.place}`);
+      (this.q("#dlBar") as HTMLElement).style.width = `${sc.progress * 100}%`;
+      this.text("#dlPk", sc.packets.toLocaleString());
+    } else {
+      const last = this.payload.received[0];
+      if (last?.thumb) {
+        const img = this.thumbImg(last.thumb);
+        if (img.complete) { g.globalAlpha = 0.35; g.drawImage(img, 0, 0, 192, 192); g.globalAlpha = 1; }
+      }
+      this.text("#dlName", this.payload.queue.length ? `${this.payload.queue.length} scene(s) waiting for a pass` : "queue empty");
+      (this.q("#dlBar") as HTMLElement).style.width = "0%";
+      this.text("#dlPk", "--");
+    }
+    this.text("#dlRate", L.active ? `${L.rateMbps} Mb/s` : "--");
+    this.text("#dlEb", L.active ? `${L.ebn0.toFixed(1)} dB` : "--");
+    const q = this.payload.queue;
+    this.text("#dlQ", `${q.length} · ${(this.payload.storedMB / 1000).toFixed(2)} GB`);
+    const next = this.fc?.passes.find((p) => p.end > this.clock.ms);
+    if (next) {
+      const inPass = next.start <= this.clock.ms;
+      const mins = (next.start - this.clock.ms) / 60000;
+      this.text("#nextPass", inPass ? `In pass: ${next.name}, max elevation ${next.maxEl.toFixed(0)}°, LOS ${new Date(next.end).toISOString().slice(11, 16)} UTC` :
+        `Next pass: ${next.name} in ${mins.toFixed(0)} min (AOS ${new Date(next.start).toISOString().slice(11, 16)} UTC, max ${next.maxEl.toFixed(0)}°)`);
+    }
+  }
+
+  private thumbCache = new Map<string, HTMLImageElement>();
+  private thumbImg(src: string): HTMLImageElement {
+    let i = this.thumbCache.get(src);
+    if (!i) { i = new Image(); i.src = src; this.thumbCache.set(src, i); }
+    return i;
+  }
+
+  private renderArchive(): void {
+    const rec = this.payload.received;
+    this.text("#archCount", `${rec.length} SCENES`);
+    const el = this.q("#archive");
+    if (!rec.length) return;
+    const key = rec.map((r) => r.seq).join(",");
+    if (el.dataset.key === key) return;
+    el.dataset.key = key;
+    el.innerHTML = rec.map((r) => `
+      <button class="thumb" data-seq="${r.seq}" title="${r.id}">
+        <img src="${r.thumb}" alt="Satellite image, ${r.place}">
+        <span><b>${r.place}</b><small>${r.t.toISOString().slice(11, 16)}Z · O${r.orbit} · ${r.night ? "NIGHT" : "10 m"}</small></span>
+      </button>`).join("");
+  }
+
+  private renderEvents(): void {
+    const html = this.flight.events.slice(0, 7).map((e) => {
+      const tt = new Date(this.clock.start + e.t * 60_000).toISOString().slice(11, 19);
+      return `<div class="${e.level}"><span>${tt}</span>${e.text}</div>`;
+    }).join("");
+    const el = this.q("#events");
+    if (el.dataset.last !== html) { el.innerHTML = html; el.dataset.last = html; }
+  }
+
+  private renderLabels(): void {
+    const w = this.world, W = innerWidth, H = innerHeight;
+    const place = (el: HTMLElement, p: THREE.Vector3 | null, show = true) => {
+      const sp = show && this.showLabels && p ? w.project(p, W, H) : null;
+      el.style.display = sp ? "block" : "none";
+      if (sp) el.style.transform = `translate(${sp.x.toFixed(1)}px, ${sp.y.toFixed(1)}px)`;
+    };
+    const closeUp = w.mode !== "earth";
+    place(this.labels.sat, w.satPos, !closeUp);
+    const sub = this.labels.sat.querySelector("small")!;
+    sub.textContent = `${w.state.altKm.toFixed(0)} km · ${w.state.speedKms.toFixed(2)} km/s`;
+    const iss = w.catalog ? w.catalog.find("ISS (ZARYA)") : -1;
+    place(this.labels.iss, iss >= 0 && w.catalog ? w.catalog.position(iss) : null, !closeUp);
+    const inContact = new Set(w.state.contacts.map((c) => c.index));
+    this.labels.stations.forEach((el, i) => {
+      el.classList.toggle("on", inContact.has(i));
+      place(el, w.layers.stationScene(i), !closeUp && w.layers.groups.stations.visible);
+    });
+  }
+
+  boot(skip: boolean): void {
+    const b = document.createElement("div");
+    b.className = "boot";
+    const lines = [
+      "QNX Neutrino 8.0.0 · procnto-smp-instr · 4 CPU",
+      "Starting io-sock (priority 41r) ........................ ok",
+      "eclipse_shield   priority 50 FIFO · heartbeat 100 ms ... ok",
+      "eclipse_gateway  priority 40 FIFO · /dev/eclipse ....... ok",
+      "eclipse_core     priority 35 FIFO · step 1 s ........... ok",
+      "planner          priority 20 RR · CPU budget 70 % ...... ok",
+      "Ground: CelesTrak catalogue, NASA GIBS, EOX tiles ...... linked",
+      "ECLIPSE-1 · SSO 500 km · LTAN 22:30 · acquisition of signal",
+    ];
+    b.innerHTML = `<div class="bootin"><b>ECLIPSE<em>OS</em></b><pre></pre></div>`;
+    document.body.appendChild(b);
+    if (skip) { b.remove(); return; }
+    const pre = b.querySelector("pre")!;
+    lines.forEach((l, i) => setTimeout(() => (pre.textContent += l + "\n"), 180 + i * 210));
+    setTimeout(() => b.classList.add("out"), 180 + lines.length * 210 + 500);
+    setTimeout(() => b.remove(), 180 + lines.length * 210 + 1400);
+  }
+
+  get formatPos(): string { return formatLatLon(this.world.state.lat, this.world.state.lon); }
+}

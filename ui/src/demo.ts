@@ -13,14 +13,14 @@ export class DemoFlight {
   solarW = 0;
   loadW = 9;
   tempC = 12;
-  storageMB = 380;
-  images = 7;
+  /** Data waiting on board for downlink (set by the payload model). */
+  storageMB = 0;
   planner: PlannerState = "ok";
   shieldOn = true;
   mode: "NOMINAL" | "DEGRADED" | "SAFE" = "NOMINAL";
   command = "IMAGE";
   decidedBy: "planner" | "shield" = "planner";
-  decisionMs: number[] = [];
+  decisionMs: number[] = Array.from({ length: 60 }, () => 0.8 + Math.random() * 1.5);
   late = 0;
   restarts = 0;
   overload = false;
@@ -62,7 +62,9 @@ export class DemoFlight {
 
     // planner health and Shield's reaction
     if (this.planner !== "ok") this.stepsSinceFault++;
-    if (this.planner === "hung" || this.planner === "crashed") {
+    if (this.planner === "hung" && !this.shieldOn) {
+      // nobody is watching the heartbeat: the planner stays hung and its last command keeps running
+    } else if (this.planner === "hung" || this.planner === "crashed") {
       if (t - this.faultAt > 1.0) {
         this.log(t, this.planner === "hung" ? "heartbeat lost: busy 98 % CPU, restart" : "planner exited, launcher restarting it", "warn");
         this.planner = "restarting";
@@ -87,14 +89,9 @@ export class DemoFlight {
     } else {
       this.mode = low ? "DEGRADED" : "NOMINAL";
       if (linkUp && this.storageMB > 60) this.command = "DOWNLINK";
-      else if (!inShadow && !low && this.storageMB < 900) this.command = "IMAGE";
+      else if (!inShadow && !low && this.storageMB < 12000) this.command = "IMAGE";
       else this.command = low ? "CHARGE" : "IDLE";
     }
-    if (this.command === "IMAGE" && !inShadow) {
-      this.storageMB += 18 * dtMin;
-      if (Math.floor(t) % 9 === 0) { this.images++; this.log(t, `image ${this.images} captured`); }
-    }
-    if (this.command === "DOWNLINK") this.storageMB = Math.max(0, this.storageMB - 40 * dtMin);
   }
 
   get worstMs(): number {
