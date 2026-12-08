@@ -2,6 +2,8 @@
 
 **A fault-tolerant, energy-aware mission computer for small satellites, built on the QNX® 8.0 microkernel.**
 
+**Live site: [eclipseos-five.vercel.app](https://eclipseos-five.vercel.app)**
+
 EclipseOS flies a simulated satellite (the *Eclipse Twin*) through eclipses, ground-station
 passes and injected faults. Two onboard processes share the work:
 
