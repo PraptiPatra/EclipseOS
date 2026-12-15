@@ -1,9 +1,11 @@
 // Records ECHO's lines with ElevenLabs text-to-speech into public/audio/echo/.
 // Only lines whose text changed are re-recorded (see manifest.json), so re-running is cheap.
 //   ELEVENLABS_API_KEY=... node scripts/voice.mjs
+// Then run scripts/align.mjs, which times the captions to the new recordings.
 // The key is read from the environment and never written anywhere.
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { say } from "./say.mjs";
 
 const VOICE = "onwK4e9ZLuTAKqWW03F9"; // "Daniel", a steady British broadcaster voice from the ElevenLabs library
 const MODEL = "eleven_multilingual_v2";
@@ -12,11 +14,6 @@ const OUT = new URL("../public/audio/echo/", import.meta.url);
 const key = process.env.ELEVENLABS_API_KEY;
 if (!key) { console.error("Set ELEVENLABS_API_KEY"); process.exit(1); }
 
-// how a word is said, where it differs from how it is written in the caption
-const say = (t) => t
-  .replace(/\bQNX\b/g, "cue-nix")
-  .replace(/\bEclipseOS\b/g, "Eclipse O S")
-  .replace(/\bCPU\b/g, "C P U");
 
 const lines = JSON.parse(await readFile(new URL("../src/faults/narration.json", import.meta.url), "utf8"));
 await mkdir(OUT, { recursive: true });
