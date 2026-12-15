@@ -210,7 +210,7 @@ export const QnxLive: React.FC<{ lead: number }> = ({ lead }) => {
           <Bracket at={w(/cue-nix/)} out={w(/Kill/) - 2} x={6} y={54} w={650} h={30} label="QNX 8.0.0 · x86_64" pos="right" />
           <Bracket at={w(/Kill/)} out={w(/restarts/) - 2} x={6} y={196} w={720} h={80} label="PLANNER · PID 1929236" pos="right" />
           <Bracket at={w(/new/)} out={w(/flight/, 0) - 2} x={6} y={388} w={720} h={80} label="NEW PID 2097172" pos="right" />
-          <Bracket at={w(/file/)} out={w(/every/) - 2} x={6} y={484} w={1010} h={32} label="/dev/eclipse · QNX RESOURCE MANAGER" />
+          <Bracket at={w(/file/)} out={w(/every/) - 2} x={6} y={484} w={1010} h={32} label="QNX RESOURCE MANAGER" pos="topright" />
           <Bracket at={w(/passes/)} x={6} y={798} w={250} h={30} label="6 / 6 SUITES PASS" pos="right" />
         </Footage>
       </Panel>
