@@ -1,7 +1,7 @@
 import React from "react";
-import { AbsoluteFill, Audio, interpolate, Sequence, staticFile, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Audio, Easing, interpolate, Sequence, staticFile, useCurrentFrame } from "remotion";
 import { C, FPS, MONO, SANS } from "./theme";
-import { Bracket, clamp, CountUp, ease, Footage, Label, Panel, Rise, Rule, useIn } from "./ui";
+import { Bracket, clamp, CountUp, ease, FadeOut, Footage, Label, Panel, Rise, Rule, useIn, XFade } from "./ui";
 import { Schedule } from "./motion";
 import { VO, wordAt } from "./vo";
 const VOD = (k: string) => VO[k].duration;
@@ -35,12 +35,13 @@ export const Architecture: React.FC<{ lead: number }> = ({ lead }) => {
   const loopStart = w(/checks/);
   const lateAt = w(/late/) - 4;
   const late = f >= lateAt;
-  const lp = f > loopStart ? ((f - (late ? lateAt : loopStart)) % 45) / 45 : -1;
+  const LOOP = 84;
+  const lp = f > loopStart ? ((f - (late ? lateAt : loopStart)) % LOOP) / LOOP : -1;
   // normal: planner → kernel → Shield → kernel → gateway. Late: Shield sends its own safe command.
   const path: [number, number][] = late ? [[cx, 300], [cx, cy], [cx, cy], [1245, 560], [1245, 560]] : [[945, 560], [cx, cy], [cx, 300], [cx, cy], [1245, 560]];
   const msgLabel = late ? "Shield → gateway: SAFE command, on time" : ["planner MsgSend → proposal", "procnto passes the message", "Shield MsgReceive → checks it", "Shield → gateway: COMMAND"][Math.min(3, Math.floor(Math.max(0, lp) * 4))];
   const seg = lp < 0 ? null : (() => {
-    const i = Math.min(3, Math.floor(lp * 4)), u = lp * 4 - i;
+    const i = Math.min(3, Math.floor(lp * 4)), u = Easing.inOut(Easing.cubic)(Math.min(1, (lp * 4 - i) * 1.4));
     const [a, b] = [path[i], path[i + 1]];
     return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
   })();
@@ -60,7 +61,7 @@ export const Architecture: React.FC<{ lead: number }> = ({ lead }) => {
         })}
       </svg>
       {lp >= 0 && (
-        <div style={{ position: "absolute", left: cx + 30, top: cy + 140, background: late ? C.red : C.ink, color: C.paper, fontFamily: MONO, fontSize: 17, padding: "6px 12px", letterSpacing: "0.04em" }}>{msgLabel}</div>
+        <div style={{ position: "absolute", left: cx + 30, top: cy + 140, opacity: Math.min(1, (f - loopStart) / 8), background: late ? C.red : C.ink, color: C.paper, fontFamily: MONO, fontSize: 17, padding: "6px 12px", letterSpacing: "0.04em" }}>{msgLabel}</div>
       )}
       {late && (
         <div style={{ position: "absolute", left: 600, top: 452, background: C.red, color: C.paper, fontFamily: MONO, fontSize: 17, fontWeight: 700, padding: "5px 10px", letterSpacing: "0.1em", opacity: interpolate(f, [lateAt, lateAt + 6], [0, 1], clamp) }}>✕ PLANNER LATE</div>
@@ -129,20 +130,22 @@ export const OnQnx: React.FC<{ lead: number }> = ({ lead }) => {
         </div>
       </div>
       <Panel x={850} y={180} w={960} h={540} at={sec(lead + 0.6)} fig="FIG. 02" title="QNX Inside · planner hang, then crash">
-        {f < w(/Crash/) - 10 ? (
-          <Footage src="cap/qnx_hang.mp4" w={960} h={540} rate={0.72} cams={[[0, 1, 800, 450], [w(/box/), 1.55, 430, 450], [w(/message/), 1.7, 430, 470]]}>
-            <Bracket at={w(/box/) + 8} x={330} y={213} w={202} h={74} label="SHIELD · PRIO 50" />
-            <Bracket at={w(/box/) + 20} x={40} y={562} w={202} h={72} label="PLANNER · PRIO 20" color={C.ink} />
-            <Bracket at={w(/microkernel/) - 6} x={360} y={400} w={140} h={140} label="PROCNTO" color={C.ink} />
-          </Footage>
-        ) : (
-          <Sequence from={w(/Crash/) - 10} layout="none">
-            <Footage src="cap/qnx_crash.mp4" w={960} h={540} cams={[[0, 1.7, 300, 520], [sec(4), 1.8, 300, 540]]}>
-              <Bracket at={10} x={40} y={562} w={202} h={100} label="PLANNER CRASHED → RESTARTED" />
-              <Bracket at={26} x={330} y={213} w={202} h={74} label="SHIELD KEEPS RUNNING" color={C.ink} />
+        <XFade
+          at={w(/Crash/) - 10}
+          a={
+            <Footage src="cap/qnx_hang_slow.mp4" w={960} h={540} cams={[[0, 1, 800, 450], [w(/box/), 1.55, 430, 450], [w(/message/), 1.7, 430, 470]]}>
+              <Bracket at={w(/box/) + 8} x={330} y={213} w={202} h={74} label="SHIELD · PRIO 50" />
+              <Bracket at={w(/box/) + 20} x={40} y={562} w={202} h={72} label="PLANNER · PRIO 20" color={C.ink} />
+              <Bracket at={w(/microkernel/) - 6} x={360} y={400} w={140} h={140} label="PROCNTO" color={C.ink} />
             </Footage>
-          </Sequence>
-        )}
+          }
+          b={
+            <Footage src="cap/qnx_crash.mp4" w={960} h={540} cams={[[0, 1.7, 300, 520], [sec(4), 1.8, 300, 540]]}>
+              <Bracket at={14} x={40} y={562} w={202} h={100} label="PLANNER CRASHED → RESTARTED" />
+              <Bracket at={30} x={330} y={213} w={202} h={74} label="SHIELD KEEPS RUNNING" color={C.ink} />
+            </Footage>
+          }
+        />
       </Panel>
       <div style={{ position: "absolute", left: 850, top: 770, width: 960, display: "flex", gap: 24 }}>
         {[["Isolation", "Every process has its own memory", w(/box/)], ["Message passing", "Every message goes through procnto", w(/message/)], ["Restart", "A crashed planner comes back; Shield never stops", w(/Crash/)]].map(([k, v, at]) => {
@@ -195,23 +198,20 @@ export const Starve: React.FC<{ lead: number }> = ({ lead }) => {
   const swap = w(/Shield/) - 8;
   return (
     <AbsoluteFill>
-      {f < swap ? (
-        <>
-          <div style={{ position: "absolute", left: 120, top: 112 }}><Label color={C.red}>Fault 1 · CPU starvation · QNX + Shield</Label></div>
-          <Panel x={120} y={190} w={1270} h={714} at={4} fig="FIG. 03" title="Anomaly Lab · run A, protected">
-            <Footage src="cap/starve_p.mp4" w={1270} h={714} cams={[[0, 1, 800, 450], [w(/Four/), 1.35, 800, 300], [w(/planner/), 1.75, 1095, 790]]}>
-              <Bracket at={w(/Four/) + 6} out={w(/planner/) - 4} x={532} y={70} w={536} h={36} label="4 THREADS · PRIO 30 · 100 % CPU" />
-              <Bracket at={w(/planner/) + 10} x={945} y={735} w={300} h={150} label="DECISION TIME vs 150 ms" />
-            </Footage>
-          </Panel>
-          <Readout rows={[
-            ["Fault", "4 threads at prio 30 saturate every core", C.ink, w(/Four/)],
-            ["Planner · prio 20", "Starved", C.mid, w(/planner/)],
-          ]} />
-        </>
-      ) : (
-        <Schedule at={swap} dur={sec(lead + VOD("s4")) - swap} />
-      )}
+      <FadeOut at={swap} dur={10}>
+        <div style={{ position: "absolute", left: 120, top: 112 }}><Label color={C.red}>Fault 1 · CPU starvation · QNX + Shield</Label></div>
+        <Panel x={120} y={190} w={1270} h={714} at={4} fig="FIG. 03" title="Anomaly Lab · run A, protected">
+          <Footage src="cap/starve_p.mp4" w={1270} h={714} cams={[[0, 1, 800, 450], [w(/Four/), 1.35, 800, 300], [w(/planner/), 1.75, 1095, 790]]}>
+            <Bracket at={w(/Four/) + 6} out={w(/planner/) - 4} x={532} y={70} w={536} h={36} label="4 THREADS · PRIO 30 · 100 % CPU" />
+            <Bracket at={w(/planner/) + 10} x={945} y={735} w={300} h={150} label="DECISION TIME vs 150 ms" />
+          </Footage>
+        </Panel>
+        <Readout rows={[
+          ["Fault", "4 threads at prio 30 saturate every core", C.ink, w(/Four/)],
+          ["Planner · prio 20", "Starved", C.mid, w(/planner/)],
+        ]} />
+      </FadeOut>
+      {f >= swap + 6 && <Schedule at={swap + 6} dur={sec(lead + VOD("s4")) - swap - 6} />}
       <Sequence from={w(/Four/) - 4}><Audio src={staticFile("sfx/alarm.mp3")} volume={0.25} /></Sequence>
     </AbsoluteFill>
   );
@@ -317,33 +317,33 @@ export const Solar: React.FC<{ lead: number }> = ({ lead }) => {
   return (
     <AbsoluteFill>
       <div style={{ position: "absolute", left: 120, top: 112 }}><Label color={C.red}>Fault 2 · solar array short circuit</Label></div>
-      {before ? (
-        <Panel x={120} y={190} w={1270} h={714} at={4} fig="FIG. 06" title="Shield on · power rule checked every step">
-          <Footage src="cap/solar_p.mp4" w={1270} h={714} cams={[[0, 1, 800, 450], [w(/Short/), 1.35, 800, 380], [w(/switches/), 1.45, 800, 250]]}>
-            <Bracket at={w(/Short/) + 6} out={w(/switches/) - 6} x={532} y={70} w={536} h={36} label="−58 % ARRAY CURRENT" />
-            <Bracket at={w(/switches/) + 4} x={532} y={70} w={536} h={36} label="SHIELD: PAYLOAD OFF · CHARGE" />
-          </Footage>
-        </Panel>
-      ) : (
-        <Sequence from={cut} layout="none">
-          <Panel x={120} y={190} w={1270} h={714} at={0} fig="FIG. 07" title="Shield off · same fault" accent={C.red}>
+      <Panel x={120} y={190} w={1270} h={714} at={4} fig={before ? "FIG. 06" : "FIG. 07"} title={before ? "Shield on · power rule checked every step" : "Shield off · same fault"} accent={before ? C.ink : C.red}>
+        <XFade
+          at={cut}
+          dur={16}
+          a={
+            <Footage src="cap/solar_p.mp4" w={1270} h={714} cams={[[0, 1, 800, 450], [w(/Short/), 1.35, 800, 380], [w(/switches/), 1.45, 800, 250]]}>
+              <Bracket at={w(/Short/) + 6} out={w(/switches/) - 6} x={532} y={70} w={536} h={36} label="−58 % ARRAY CURRENT" />
+              <Bracket at={w(/switches/) + 4} x={532} y={70} w={536} h={36} label="SHIELD: PAYLOAD OFF · CHARGE" />
+            </Footage>
+          }
+          b={
             <Footage src="cap/solar_u.mp4" startFrom={sec(8.5)} w={1270} h={714} cams={[[0, 1.2, 800, 400], [sec(2.5), 1.75, 1330, 560]]}>
               <Bracket at={sec(2.6)} x={1262} y={472} w={312} h={150} label="DRAINED (MODELLED)" />
             </Footage>
-          </Panel>
-        </Sequence>
-      )}
-      {before ? (
+          }
+        />
+      </Panel>
+      <FadeOut at={cut} dur={8}>
         <Readout rows={[
           ["Fault", "6 cell strings short, −58 % array current", C.ink, w(/Short/)],
           ["Shield forecast", "Battery below its 30 % floor", C.red, w(/forecasts/)],
           ["Action", "Payload off · charge mode", C.ink, w(/switches/)],
         ]} />
-      ) : (
-        <Sequence from={cut} layout="none">
-          <Readout rows={[["Without Shield", "Imaging continues into eclipse", C.ink, 6], ["Outcome", "Brownout", C.red, w(/browns/) - cut]]} />
-        </Sequence>
-      )}
+      </FadeOut>
+      <Sequence from={cut + 6} layout="none">
+        <Readout rows={[["Without Shield", "Imaging continues into eclipse", C.ink, 6], ["Outcome", "Brownout", C.red, w(/browns/) - cut - 6]]} />
+      </Sequence>
       <Sequence from={w(/Short/) - 3}><Audio src={staticFile("sfx/alarm.mp3")} volume={0.22} /></Sequence>
     </AbsoluteFill>
   );
@@ -380,7 +380,7 @@ export const End: React.FC<{ lead: number }> = ({ lead }) => {
   return (
     <AbsoluteFill>
       <Panel x={1210} y={170} w={590} h={460} at={2} fig="FIG. 08" title="Eclipse-1">
-        <Footage src="cap/hero.mp4" rate={0.7} w={590} h={460} cams={[[0, 1.25, 800, 450], [sec(13), 1.5, 800, 430]]} />
+        <Footage src="cap/hero_slow.mp4" w={590} h={460} cams={[[0, 1.25, 800, 450], [sec(13), 1.5, 800, 430]]} />
       </Panel>
       <div style={{ position: "absolute", left: 120, top: 250 }}>
         <Rise text="EclipseOS" at={sec(lead) - 4} size={200} weight={800} />

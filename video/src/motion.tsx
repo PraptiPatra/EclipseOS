@@ -1,12 +1,14 @@
 // Pure motion-graphics pieces: the orbit cold open and the CPU scheduling timeline.
 import React from "react";
-import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Easing, interpolate, useCurrentFrame } from "remotion";
 import { C, FPS, MONO, SANS } from "./theme";
 import { clamp, ease, Label, Rise, useIn } from "./ui";
 import { wordAt } from "./vo";
 
 const sec = (s: number) => Math.round(s * FPS);
 const STEP_MS = 150;
+/** The open replays the 150 ms control loop slowed down: one step every 15 frames (0.5 s). */
+const VIS = 15;
 
 // ───────────────────────────────────────── vector globe with an orbiting satellite
 const Globe: React.FC<{ cx: number; cy: number; r: number; at: number; failAt: number }> = ({ cx, cy, r, at, failAt }) => {
@@ -26,12 +28,12 @@ const Globe: React.FC<{ cx: number; cy: number; r: number; at: number; failAt: n
   };
   const front = Math.sin(a) > 0;
   const [sx, sy] = pos(a);
-  const ms = Math.max(0, (f - at) / FPS) * 1000;
-  const k = Math.floor(ms / STEP_MS);
   const failed = f >= failAt;
-  const pulses = [0, 1, 2, 3].map((j) => {
-    const age = ms - (k - j) * STEP_MS;
-    return { r: 10 + (age / (STEP_MS * 4)) * 90, o: Math.max(0, 1 - age / (STEP_MS * 4)) };
+  const age0 = Math.max(0, f - at) % VIS;
+  const pulses = [0, 1, 2].map((j) => {
+    const age = age0 + j * VIS; // frames since this ring left the satellite
+    const u = age / (VIS * 3);
+    return { r: 12 + Easing.out(Easing.cubic)(u) * 80, o: f - at - j * VIS < 0 ? 0 : (1 - u) * (1 - u) };
   });
   const orbitPath = (from: number, to: number) => {
     const pts: string[] = [];
@@ -73,25 +75,30 @@ const Globe: React.FC<{ cx: number; cy: number; r: number; at: number; failAt: n
   );
 };
 
-/** The flight computer's command log, one line per 150 ms step. */
+/** The flight computer's command log: one line per 150 ms step, replayed slowed down and scrolling smoothly. */
 const CmdLog: React.FC<{ x: number; y: number; at: number; failAt: number }> = ({ x, y, at, failAt }) => {
   const f = useCurrentFrame();
-  const ms = Math.max(0, (f - at) / FPS) * 1000;
-  const k = Math.floor(ms / STEP_MS);
-  const failK = Math.floor(((failAt - at) / FPS) * 1000 / STEP_MS);
-  const rows = Array.from({ length: 15 }, (_, i) => k - 14 + i).filter((n) => n >= 0);
+  const t = Math.max(0, f - at) / VIS; // steps elapsed, fractional
+  const k = Math.floor(t);
+  const frac = Easing.inOut(Easing.cubic)(Math.min(1, (t - k) * 2.2)); // each new line slides in, then rests
+  const failK = Math.ceil((failAt - at) / VIS);
+  const LH = 34, N = 13;
+  const rows = Array.from({ length: N + 1 }, (_, i) => k - N + i).filter((n) => n >= 0);
   const appear = useIn(at, 20);
   return (
     <div style={{ position: "absolute", left: x, top: y, width: 330, opacity: appear }}>
-      <Label size={14} color={C.ink}>Command log · 1 per 150 ms</Label>
-      <div style={{ marginTop: 12, borderTop: `2px solid ${C.ink}` }}>
+      <Label size={14} color={C.ink}>Command log · one per 150 ms step</Label>
+      <Label size={12} style={{ marginTop: 4 }}>replayed 3× slower</Label>
+      <div style={{ marginTop: 12, borderTop: `2px solid ${C.ink}`, height: LH * N, overflow: "hidden", position: "relative", WebkitMaskImage: "linear-gradient(to bottom, transparent 0, #000 90px)" }}>
         {rows.map((n) => {
           const shield = n >= failK;
-          const t = `${String(Math.floor((n * STEP_MS) / 1000)).padStart(2, "0")}.${String((n * STEP_MS) % 1000).padStart(3, "0")}`;
-          const fresh = n === k;
+          const ts = `${String(Math.floor((n * STEP_MS) / 1000)).padStart(2, "0")}.${String((n * STEP_MS) % 1000).padStart(3, "0")}`;
+          const idx = n - (k - N); // 0..N
+          const top = (idx - frac) * LH; // newest row slides up from the bottom edge
+          const fresh = n === k ? frac : n === k - 1 ? 1 - frac : 0;
           return (
-            <div key={n} style={{ display: "flex", gap: 14, fontFamily: MONO, fontSize: 17, lineHeight: "30px", color: shield ? C.red : C.ink, background: fresh ? (shield ? C.redSoft : C.grid) : "transparent", padding: "0 6px" }}>
-              <span style={{ color: C.mid }}>{t}</span>
+            <div key={n} style={{ position: "absolute", left: 0, right: 0, top, display: "flex", gap: 14, fontFamily: MONO, fontSize: 17, lineHeight: `${LH}px`, color: shield ? C.red : C.ink, padding: "0 6px", background: fresh > 0 ? `rgba(${shield ? "229,64,26,0.14" : "15,15,13,0.07"})` : "transparent" }}>
+              <span style={{ color: C.mid }}>{ts}</span>
               <span style={{ width: 70 }}>{n === failK ? "CORE" : shield ? "SHIELD" : "CORE"}</span>
               <span>{n === failK ? "✕ no answer" : shield ? "SAFE_IDLE ✓" : "IMAGE ✓"}</span>
             </div>
@@ -107,8 +114,6 @@ export const Open: React.FC<{ lead: number }> = ({ lead }) => {
   const w = (re: RegExp, n = 0) => sec(lead + wordAt("s1", re, n));
   const failAt = w(/fails/);
   const bigIn = useIn(4, 24);
-  const ms = Math.max(0, f / FPS) * 1000;
-  const cyc = (ms % STEP_MS) / STEP_MS;
   return (
     <AbsoluteFill>
       <Globe cx={1120} cy={575} r={265} at={6} failAt={failAt} />
@@ -117,9 +122,6 @@ export const Open: React.FC<{ lead: number }> = ({ lead }) => {
         <Label color={C.red}>Control deadline · every step</Label>
         <div style={{ fontFamily: SANS, fontWeight: 800, fontSize: 250, letterSpacing: "-0.06em", lineHeight: 0.9, color: C.ink, marginTop: 14 }}>
           150<span style={{ fontSize: 90, letterSpacing: "-0.02em", marginLeft: 12 }}>ms</span>
-        </div>
-        <div style={{ width: 560, height: 10, background: C.grid, marginTop: 22, position: "relative" }}>
-          <div style={{ position: "absolute", inset: 0, width: `${cyc * 100}%`, background: f >= failAt ? C.red : C.ink }} />
         </div>
       </div>
       <div style={{ position: "absolute", left: 120, top: 560, width: 640 }}>

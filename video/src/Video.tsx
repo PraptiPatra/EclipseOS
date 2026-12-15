@@ -42,9 +42,10 @@ const Captions: React.FC<{ vo: string; lead: number }> = ({ vo, lead }) => {
   const t = f / FPS - lead;
   const cue = cues(vo).find((c) => t >= c.s - 0.05 && t < c.e + 0.25);
   if (!cue) return null;
-  const a = interpolate(t, [cue.s - 0.05, cue.s + 0.12], [0, 1], clamp);
+  const a = interpolate(t, [cue.s - 0.05, cue.s + 0.1], [0, 1], { ...clamp, easing: Easing.out(Easing.cubic) });
+  const o = interpolate(t, [cue.e + 0.1, cue.e + 0.25], [1, 0], clamp);
   return (
-    <div style={{ position: "absolute", left: 0, right: 0, bottom: 92, display: "flex", justifyContent: "center", opacity: a }}>
+    <div style={{ position: "absolute", left: 0, right: 0, bottom: 92, display: "flex", justifyContent: "center", opacity: a * o, transform: `translateY(${(1 - a) * 8}px)` }}>
       <div style={{ background: C.ink, color: C.paper, fontFamily: SANS, fontSize: 31, fontWeight: 500, letterSpacing: "-0.005em", padding: "9px 20px", maxWidth: 1400, textAlign: "center" }}>{cue.text}</div>
     </div>
   );
@@ -54,8 +55,7 @@ const Captions: React.FC<{ vo: string; lead: number }> = ({ vo, lead }) => {
 const Chrome: React.FC<{ section: string; total: number }> = ({ section, total }) => {
   const f = useCurrentFrame();
   const ms = Math.floor((f / FPS) * 1000);
-  const tc = `T+${String(Math.floor(ms / 60000)).padStart(2, "0")}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}.${String(ms % 1000).padStart(3, "0")}`;
-  const step = Math.floor(ms / 150);
+  const tc = `T+${String(Math.floor(ms / 60000)).padStart(2, "0")}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}`;
   return (
     <AbsoluteFill style={{ pointerEvents: "none" }}>
       <div style={{ position: "absolute", left: 120, right: 120, top: 46, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -69,12 +69,11 @@ const Chrome: React.FC<{ section: string; total: number }> = ({ section, total }
       <div style={{ position: "absolute", left: 120, right: 120, top: 82, height: 1.5, background: C.ink }} />
       <div style={{ position: "absolute", left: 120, right: 120, bottom: 40, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <Label size={14} color={C.ink}>{tc}</Label>
-        <div style={{ display: "flex", gap: 5 }}>
-          {Array.from({ length: 48 }, (_, i) => (
-            <div key={i} style={{ width: 4, height: 14, background: i === step % 48 ? C.red : i < step % 48 ? C.ink : C.faint }} />
-          ))}
+        <div style={{ width: 560, height: 2, background: C.faint, position: "relative" }}>
+          <div style={{ position: "absolute", left: 0, top: -1, height: 4, width: `${(f / total) * 100}%`, background: C.ink }} />
+          <div style={{ position: "absolute", top: -4, width: 10, height: 10, background: C.red, left: `calc(${(f / total) * 100}% - 5px)` }} />
         </div>
-        <Label size={14}>Control step 150 ms · {Math.round((f / total) * 100)}%</Label>
+        <Label size={14}>Control step · 150 ms</Label>
       </div>
     </AbsoluteFill>
   );

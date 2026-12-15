@@ -1,5 +1,5 @@
 import React from "react";
-import { AbsoluteFill, Easing, interpolate, OffthreadVideo, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, Easing, interpolate, OffthreadVideo, Sequence, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { C, MONO, SANS } from "./theme";
 
 export const ease = Easing.bezier(0.16, 1, 0.3, 1);
@@ -152,4 +152,24 @@ export const Callout: React.FC<{ at: number; x: number; y: number; lx: number; l
 export const Rule: React.FC<{ at: number; x: number; y: number; w: number; color?: string; thick?: number }> = ({ at, x, y, w, color = C.ink, thick = 2 }) => {
   const p = useIn(at, 24);
   return <div style={{ position: "absolute", left: x, top: y, width: w * p, height: thick, background: color }} />;
+};
+
+/** Dissolve from `a` to `b`: b (whose frames start at `at`) fades in on top, then a is dropped. */
+export const XFade: React.FC<{ at: number; dur?: number; a: React.ReactNode; b: React.ReactNode }> = ({ at, dur = 14, a, b }) => {
+  const f = useCurrentFrame();
+  const p = interpolate(f, [at, at + dur], [0, 1], { ...clamp, easing: Easing.inOut(Easing.cubic) });
+  return (
+    <>
+      {p < 1 && <AbsoluteFill>{a}</AbsoluteFill>}
+      <Sequence from={at} style={{ opacity: p }}>{b}</Sequence>
+    </>
+  );
+};
+
+/** Fades its children out between `at` and `at + dur`, drifting slightly, and unmounts them after. */
+export const FadeOut: React.FC<{ at: number; dur?: number; children: React.ReactNode }> = ({ at, dur = 10, children }) => {
+  const f = useCurrentFrame();
+  const p = interpolate(f, [at, at + dur], [0, 1], { ...clamp, easing: Easing.in(Easing.cubic) });
+  if (p >= 1) return null;
+  return <AbsoluteFill style={{ opacity: 1 - p, transform: `translateY(${-p * 14}px)` }}>{children}</AbsoluteFill>;
 };
