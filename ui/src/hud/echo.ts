@@ -3,10 +3,13 @@
 // nothing here needs a network service or a key. With the sound muted, or before the browser
 // allows audio, ECHO still shows its captions, timed as if spoken.
 import LINES from "../faults/narration.json";
+// when each caption word is spoken in its recording, found by scripts/align.mjs
+import TIMING from "../faults/narration.timing.json";
 
 const TEXT = LINES as Record<string, string>;
+const WORDS = TIMING as Record<string, { w: number[]; end: number }>;
 
-interface Line { key: string; text: string }
+interface Line { key: string; text: string; words: string[]; at: number[] | null }
 
 export class Echo {
   readonly el: HTMLElement;
@@ -22,6 +25,8 @@ export class Echo {
   private queue: Line[] = [];
   private cur: Line | null = null;
   private startedAt = 0;
+  /** AudioContext time at which the current clip started playing, if it is playing. */
+  private ctxStart: number | null = null;
   private endsAt = 0;
   private loading = false;
   private gen = 0;
@@ -90,7 +95,9 @@ export class Echo {
 
   say(key: string): void {
     if (!this.enabled || !(key in TEXT)) return;
-    this.queue.push({ key, text: TEXT[key] });
+    const words = TEXT[key].split(" ");
+    const at = WORDS[key]?.w.length === words.length ? WORDS[key].w : null;
+    this.queue.push({ key, text: TEXT[key], words, at });
     this.load(key);
   }
 
@@ -104,6 +111,7 @@ export class Echo {
     this.gen++;
     this.queue = [];
     this.cur = null;
+    this.ctxStart = null;
     this.loading = false;
     this.endsAt = 0;
     try { this.src?.stop(); } catch { /* already stopped */ }
@@ -142,6 +150,9 @@ export class Echo {
       this.cur = line;
       const now = performance.now();
       this.startedAt = now;
+      this.ctxStart = null;
+      // word times only fit this clip's recording; without one, captions run at an even pace
+      if (!buf) line.at = null;
       // without sound, hold each caption as long as it would take to say it
       let dur = buf ? buf.duration * 1000 : 900 + line.text.length * 62;
       if (buf && !this.muted && this.ctx && this.ctx.state === "running" && this.out) {
@@ -150,6 +161,7 @@ export class Echo {
         s.connect(this.out);
         s.start();
         this.src = s;
+        this.ctxStart = this.ctx.currentTime;
       } else if (this.ctx?.state === "suspended") void this.ctx.resume();
       dur += 350; // a breath between lines
       this.endsAt = now + dur;
@@ -172,9 +184,21 @@ export class Echo {
       if (this.cap.dataset.h !== html) { this.cap.innerHTML = html; this.cap.dataset.h = html; }
     }
     if (this.cur) {
-      const words = this.cur.text.split(" ");
-      const p = Math.min(1, (now - this.startedAt) / Math.max(1, this.endsAt - 350 - this.startedAt));
-      const n = Math.ceil(words.length * Math.min(1, p * 1.08 + 0.04));
+      const { words, at } = this.cur;
+      let n: number;
+      if (at) {
+        // light each word as it is heard: follow the audio clock, less the delay to the speakers
+        const ctx = this.ctx;
+        const t = this.ctxStart !== null && ctx
+          ? ctx.currentTime - this.ctxStart - (ctx.outputLatency || ctx.baseLatency || 0)
+          : (now - this.startedAt) / 1000;
+        n = 0;
+        while (n < at.length && at[n] <= t + 0.04) n++;
+        if (now >= this.endsAt - 350) n = words.length;
+      } else {
+        const p = Math.min(1, (now - this.startedAt) / Math.max(1, this.endsAt - 350 - this.startedAt));
+        n = Math.ceil(words.length * Math.min(1, p * 1.08 + 0.04));
+      }
       const html = `<span>${words.slice(0, n).join(" ")}</span> ${words.slice(n).join(" ")}`;
       if (this.cap.dataset.h !== html) {
         this.cap.innerHTML = html; this.cap.dataset.h = html;
