@@ -3,7 +3,7 @@ import { AbsoluteFill, Audio, Easing, interpolate, Sequence, staticFile, useCurr
 import { C, FPS, MONO, SANS } from "./theme";
 import { clamp, Label, Paper } from "./ui";
 import { cues, VO } from "./vo";
-import { Lab, Mission, Package } from "./story";
+import { Lab, Mission, Package, QnxLive } from "./story";
 import { Architecture, End, Measure, OnQnx, Open, QnxTerminal, Results, Solar, Starve, StarveUnprotected } from "./scenes";
 
 export type Props = { qnxClip: string; qnxClipSeconds: number };
@@ -15,6 +15,7 @@ const SCENES: Scene[] = [
   { id: "mission", vo: "m1", lead: 0.5, tail: 0.5, section: "01 · The mission", C: Mission },
   { id: "arch", vo: "s2", lead: 0.4, tail: 0.5, section: "02 · Architecture", C: Architecture },
   { id: "qnx", vo: "s3", lead: 0.4, tail: 0.5, section: "03 · On QNX 8.0", C: OnQnx },
+  { id: "qnxlive", vo: "q1", lead: 0.3, tail: 0.5, section: "03 · On QNX 8.0", C: QnxLive },
   { id: "lab", vo: "m3", lead: 0.4, tail: 0.4, section: "04 · Anomaly Lab", C: Lab },
   { id: "starve", vo: "s4", lead: 0.3, tail: 0.3, section: "05 · Fault: CPU starvation", C: Starve },
   { id: "starveU", vo: "s5", lead: 0.1, tail: 0.5, section: "05 · Fault: CPU starvation", C: StarveUnprotected },

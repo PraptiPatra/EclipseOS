@@ -98,7 +98,7 @@ export const Footage: React.FC<{ src: string; startFrom?: number; rate?: number;
 };
 
 /** Corner brackets that snap around a rectangle (footage px), with a label tab. */
-export const Bracket: React.FC<{ at: number; out?: number; x: number; y: number; w: number; h: number; label?: string; color?: string }> = ({ at, out, x, y, w, h, label, color = C.red }) => {
+export const Bracket: React.FC<{ at: number; out?: number; x: number; y: number; w: number; h: number; label?: string; color?: string; pos?: "top" | "topright" | "bottom" | "right" }> = ({ at, out, x, y, w, h, label, color = C.red, pos = "top" }) => {
   const f = useCurrentFrame();
   const p = interpolate(f, [at, at + 14], [0, 1], { ...clamp, easing: ease });
   const o = out ? interpolate(f, [out, out + 8], [1, 0], clamp) : 1;
@@ -112,7 +112,7 @@ export const Bracket: React.FC<{ at: number; out?: number; x: number; y: number;
       <div style={{ ...c, right: 0, top: 0, borderWidth: "4px 4px 0 0" }} />
       <div style={{ ...c, left: 0, bottom: 0, borderWidth: "0 0 4px 4px" }} />
       <div style={{ ...c, right: 0, bottom: 0, borderWidth: "0 4px 4px 0" }} />
-      {label && <div style={{ position: "absolute", left: 0, top: -40, background: color, color: "#fff", fontFamily: MONO, fontSize: 19, fontWeight: 700, letterSpacing: "0.08em", padding: "5px 10px", whiteSpace: "nowrap", clipPath: `inset(0 ${100 - p * 100}% 0 0)` }}>{label}</div>}
+      {label && <div style={{ position: "absolute", ...(pos === "top" ? { left: 0, top: -40 } : pos === "topright" ? { right: 0, top: -40 } : pos === "bottom" ? { left: 0, top: H + 6 } : { left: W + 12, top: H / 2 - 17 }), background: color, color: "#fff", fontFamily: MONO, fontSize: 19, fontWeight: 700, letterSpacing: "0.08em", padding: "5px 10px", whiteSpace: "nowrap", clipPath: `inset(0 ${100 - p * 100}% 0 0)` }}>{label}</div>}
     </div>
   );
 };

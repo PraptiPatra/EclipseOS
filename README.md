@@ -42,7 +42,7 @@ Full guide: [`qnx/README.md`](qnx/README.md).
 | Resource manager: the flight computer as files under `/dev/eclipse` (`resmgr_attach`, `iofunc_*`) | [`flight/src/devfs_qnx.cpp`](flight/src/devfs_qnx.cpp) |
 | Process isolation and restart: a crashed or hung planner is restarted while Shield keeps flying | [`flight/src/apps/eclipse_launcher.cpp`](flight/src/apps/eclipse_launcher.cpp) |
 | Kernel event tracing (`tracelogger`, `traceprinter`), io-sock priority tuning (`slay -P`) | [`qnx/eclipse.sh`](qnx/eclipse.sh), [`qnx/trace_summary.py`](qnx/trace_summary.py) |
-| Codelab: build a QNX resource manager | [`codelab/`](codelab/README.md) |
+| Codelab: build a QNX resource manager | [Read it step by step](https://eclipseos-five.vercel.app/codelab/) · [source](codelab/README.md) |
 
 ## Results at a glance
 

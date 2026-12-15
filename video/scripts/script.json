@@ -3,6 +3,7 @@
   "m1": "Meet Eclipse-1, an Earth-observation satellite five hundred kilometres up. Each orbit, it images the land in sunlight, stores every scene, and sends it down when a ground station comes into view. Then it crosses into Earth's shadow, and runs on battery alone.",
   "s2": "Up there, nobody can press reset. So EclipseOS splits the flight computer into separate QNX processes. A planner chooses the mission's next move. Shield, a safety supervisor at priority fifty, checks every move, and commands the spacecraft itself if the planner is late.",
   "s3": "This is real C++ flight software, cross-compiled with QNX SDP 8.0 and tested on a QNX target. Every box is its own process, with its own memory. Every message passes through the microkernel. Crash the planner, and Shield keeps flying while the launcher restarts it.",
+  "q1": "Here it is on a real QNX 8.0 target. Kill the planner: Shield keeps running, and the launcher restarts it with a new process ID. The flight computer answers as a file. And every flight test passes on QNX.",
   "m3": "To prove it, we built an Anomaly Lab: ten failures, from software crashes to a short-circuited solar array, injected into the real flight software.",
   "s4": "Now, starve it. Four runaway threads seize every CPU core, and the planner gets no time at all. Shield, at the higher priority, preempts the load at its decision point. The command goes out on time.",
   "s5": "Without those guarantees, the fallback waits behind the load, and decisions arrive after the deadline.",
