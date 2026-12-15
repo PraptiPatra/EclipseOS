@@ -3,6 +3,7 @@ import { AbsoluteFill, Audio, Easing, interpolate, Sequence, staticFile, useCurr
 import { C, FPS, MONO, SANS } from "./theme";
 import { clamp, Label, Paper } from "./ui";
 import { cues, VO } from "./vo";
+import { Lab, Mission, Package } from "./story";
 import { Architecture, End, Measure, OnQnx, Open, QnxTerminal, Results, Solar, Starve, StarveUnprotected } from "./scenes";
 
 export type Props = { qnxClip: string; qnxClipSeconds: number };
@@ -10,15 +11,18 @@ export type Props = { qnxClip: string; qnxClipSeconds: number };
 interface Scene { id: string; vo?: string; lead: number; tail: number; section: string; C: React.FC<{ lead: number }>; dur?: number }
 
 const SCENES: Scene[] = [
-  { id: "open", vo: "s1", lead: 0.8, tail: 1.0, section: "00 · The deadline", C: Open },
-  { id: "arch", vo: "s2", lead: 0.5, tail: 0.9, section: "01 · Architecture", C: Architecture },
-  { id: "qnx", vo: "s3", lead: 0.5, tail: 1.0, section: "02 · On QNX 8.0", C: OnQnx },
-  { id: "starve", vo: "s4", lead: 0.4, tail: 0.5, section: "03 · Fault: CPU starvation", C: Starve },
-  { id: "starveU", vo: "s5", lead: 0.2, tail: 0.8, section: "03 · Fault: CPU starvation", C: StarveUnprotected },
-  { id: "measure", vo: "s6", lead: 0.5, tail: 1.6, section: "04 · Measurement", C: Measure },
-  { id: "solar", vo: "s7", lead: 0.4, tail: 1.0, section: "05 · Fault: solar array", C: Solar },
-  { id: "results", vo: "s8", lead: 0.4, tail: 1.4, section: "06 · Results", C: Results },
-  { id: "end", vo: "s9", lead: 0.6, tail: 2.2, section: "07 · EclipseOS", C: End },
+  { id: "open", vo: "s1", lead: 0.8, tail: 0.6, section: "00 · The deadline", C: Open },
+  { id: "mission", vo: "m1", lead: 0.5, tail: 0.5, section: "01 · The mission", C: Mission },
+  { id: "arch", vo: "s2", lead: 0.4, tail: 0.5, section: "02 · Architecture", C: Architecture },
+  { id: "qnx", vo: "s3", lead: 0.4, tail: 0.5, section: "03 · On QNX 8.0", C: OnQnx },
+  { id: "lab", vo: "m3", lead: 0.4, tail: 0.4, section: "04 · Anomaly Lab", C: Lab },
+  { id: "starve", vo: "s4", lead: 0.3, tail: 0.3, section: "05 · Fault: CPU starvation", C: Starve },
+  { id: "starveU", vo: "s5", lead: 0.1, tail: 0.5, section: "05 · Fault: CPU starvation", C: StarveUnprotected },
+  { id: "measure", vo: "s6", lead: 0.4, tail: 1.0, section: "06 · Measurement", C: Measure },
+  { id: "solar", vo: "s7", lead: 0.3, tail: 0.6, section: "07 · Fault: solar array", C: Solar },
+  { id: "results", vo: "s8", lead: 0.3, tail: 0.6, section: "08 · Results", C: Results },
+  { id: "package", vo: "m4", lead: 0.4, tail: 0.5, section: "09 · The package", C: Package },
+  { id: "end", vo: "s9", lead: 0.5, tail: 2.0, section: "10 · EclipseOS", C: End },
 ];
 
 export const layout = (p: Props) => {
@@ -45,7 +49,7 @@ const Captions: React.FC<{ vo: string; lead: number }> = ({ vo, lead }) => {
   const a = interpolate(t, [cue.s - 0.05, cue.s + 0.1], [0, 1], { ...clamp, easing: Easing.out(Easing.cubic) });
   const o = interpolate(t, [cue.e + 0.1, cue.e + 0.25], [1, 0], clamp);
   return (
-    <div style={{ position: "absolute", left: 0, right: 0, bottom: 92, display: "flex", justifyContent: "center", opacity: a * o, transform: `translateY(${(1 - a) * 8}px)` }}>
+    <div style={{ position: "absolute", left: 0, right: 0, bottom: 52, display: "flex", justifyContent: "center", opacity: a * o, transform: `translateY(${(1 - a) * 8}px)` }}>
       <div style={{ background: C.ink, color: C.paper, fontFamily: SANS, fontSize: 31, fontWeight: 500, letterSpacing: "-0.005em", padding: "9px 20px", maxWidth: 1400, textAlign: "center" }}>{cue.text}</div>
     </div>
   );
@@ -67,14 +71,6 @@ const Chrome: React.FC<{ section: string; total: number }> = ({ section, total }
         <Label size={15} color={C.ink}>{section}</Label>
       </div>
       <div style={{ position: "absolute", left: 120, right: 120, top: 82, height: 1.5, background: C.ink }} />
-      <div style={{ position: "absolute", left: 120, right: 120, bottom: 40, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <Label size={14} color={C.ink}>{tc}</Label>
-        <div style={{ width: 560, height: 2, background: C.faint, position: "relative" }}>
-          <div style={{ position: "absolute", left: 0, top: -1, height: 4, width: `${(f / total) * 100}%`, background: C.ink }} />
-          <div style={{ position: "absolute", top: -4, width: 10, height: 10, background: C.red, left: `calc(${(f / total) * 100}% - 5px)` }} />
-        </div>
-        <Label size={14}>Control step · 150 ms</Label>
-      </div>
     </AbsoluteFill>
   );
 };

@@ -6,7 +6,7 @@ const fs = require('fs');
 const FPS = 15;
 const SHOTS = {
   hero:      { dur: 9,  cam: 'cinematic', clean: true, acts: [] },
-  flight:    { dur: 6,  cam: 'track', acts: [] },
+  flight:    { dur: 15, cam: 'track', acts: [] },
   qnx_hang:  { dur: 11, cam: 'track', acts: [[0, '[data-view="lab"]'], [0.2, '[data-prot="1"]'], [0.4, '[data-fault="hang"]'], [0.6, '[data-view="qnx"]']] },
   qnx_crash: { dur: 11, cam: 'track', acts: [[0, '[data-view="lab"]'], [0.2, '[data-prot="1"]'], [0.4, '[data-fault="crash"]'], [0.6, '[data-view="qnx"]']] },
   starve_p:  { dur: 15, cam: 'track', acts: [[0, '[data-view="lab"]'], [0.2, '[data-prot="1"]'], [0.6, '[data-fault="overload"]']] },

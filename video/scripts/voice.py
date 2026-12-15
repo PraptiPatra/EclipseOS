@@ -4,7 +4,7 @@ import json, os, re, sys, base64, urllib.request
 VOICE = os.environ.get("VOICE", "JBFqnCBsd6RMkjVDRZzb")  # "George", warm British narrator
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, "..", "public", "vo")
 say = lambda t: (t.replace("QNX", "cue-nix").replace("C++", "C plus plus").replace("SDP", "S D P")
-                  .replace("EclipseOS", "Eclipse O S").replace("CPU", "C P U").replace("2,870", "two thousand, eight hundred and seventy"))
+                  .replace("EclipseOS", "Eclipse O S").replace("CPU", "C P U").replace("2,870", "two thousand, eight hundred and seventy").replace("Eclipse-1", "Eclipse One"))
 lines = json.load(open(os.path.join(HERE, "script.json")))
 only = set(sys.argv[1:])
 for k, text in lines.items():

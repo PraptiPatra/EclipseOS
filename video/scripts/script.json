@@ -1,11 +1,14 @@
 {
   "s1": "Every hundred and fifty milliseconds, a satellite's flight computer must send a command. Not most of the time. Every time. Even when its own software fails.",
+  "m1": "Meet Eclipse-1, an Earth-observation satellite five hundred kilometres up. Each orbit, it images the land in sunlight, stores every scene, and sends it down when a ground station comes into view. Then it crosses into Earth's shadow, and runs on battery alone.",
   "s2": "Up there, nobody can press reset. So EclipseOS splits the flight computer into separate QNX processes. A planner chooses the mission's next move. Shield, a safety supervisor at priority fifty, checks every move, and commands the spacecraft itself if the planner is late.",
   "s3": "This is real C++ flight software, cross-compiled with QNX SDP 8.0 and tested on a QNX target. Every box is its own process, with its own memory. Every message passes through the microkernel. Crash the planner, and Shield keeps flying while the launcher restarts it.",
+  "m3": "To prove it, we built an Anomaly Lab: ten failures, from software crashes to a short-circuited solar array, injected into the real flight software.",
   "s4": "Now, starve it. Four runaway threads seize every CPU core, and the planner gets no time at all. Shield, at the higher priority, preempts the load at its decision point. The command goes out on time.",
   "s5": "Without those guarantees, the fallback waits behind the load, and decisions arrive after the deadline.",
   "s6": "We measured it. Same laptop, same code, 2,870 decisions each. With the same guard, Linux was late 260 times. QNX, four. The QNX trace showed exactly why: the path from timer to command reached fourteen milliseconds. So we widened the guard to twenty. On QNX: zero late.",
   "s7": "Shield guards energy too. Short six cell strings on one solar wing. Shield forecasts the battery falling below its floor, switches off the payload, and commands charge mode. Without it, the satellite keeps imaging into eclipse, and browns out.",
   "s8": "Across 720 simulated missions, not one control step went without a command. And when power runs short, planning ahead captures more science, with far less time below the battery reserve.",
-  "s9": "EclipseOS. A flight computer that answers on time, on QNX 8.0. The code, the measurements, and a QNX codelab are on GitHub."
+  "m4": "And it's a complete package: a live mission control in your browser, a one-command build and test on QNX, kernel traces, and a codelab for writing your own QNX resource manager.",
+  "s9": "EclipseOS. A flight computer that answers on time, on QNX 8.0. Try it live, or build it yourself from GitHub."
 }
