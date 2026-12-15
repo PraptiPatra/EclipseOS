@@ -77,7 +77,19 @@ The full file is
 [`codelab/counter_resmgr.cpp`](https://github.com/PraptiPatra/EclipseOS/blob/main/codelab/counter_resmgr.cpp).
 Here it is piece by piece.
 
-### 1. State and handler tables
+### 1. Headers, state and handler tables
+
+```cpp
+#include <sys/iofunc.h>   // first: it sets the OCB type the handler tables use
+#include <sys/dispatch.h>
+#include <sys/neutrino.h>
+```
+
+Include `<sys/iofunc.h>` **before** `<sys/dispatch.h>`. The handler tables take their OCB type
+from `RESMGR_OCB_T`, which `<sys/iofunc.h>` sets to `iofunc_ocb_t`. If `<sys/dispatch.h>`
+comes first, the type stays `void*`, and a C++ compiler rejects `g_io.write = on_write`
+with a long "invalid conversion" error. EclipseOS hit exactly this.
+
 
 ```cpp
 static long g_count = 0;
@@ -315,6 +327,7 @@ Where to go next:
 - QNX SDP 8.0 documentation: *Writing a Resource Manager*; library reference for
   `resmgr_attach()`, `iofunc_func_init()`, `dispatch_block()`, `MsgReply()`, `MsgRead()`.
 
-Results from EclipseOS's deadline benchmark: on QNX 8.0, 0 of 5,740 safety decisions were
-late under full CPU overload; on Linux, 260 of 2,870 were
+Results from EclipseOS's deadline benchmark, with the planner starved of CPU: with the same
+10 ms decision guard, Linux missed the 150 ms deadline 260 times in 2,870 decisions and QNX 8.0
+4 times. With a 20 ms guard, sized from QNX's own kernel trace, QNX missed none
 ([TIMING.md](https://github.com/PraptiPatra/EclipseOS/blob/main/docs/TIMING.md)).

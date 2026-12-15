@@ -9,8 +9,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/dispatch.h>
+// <sys/iofunc.h> must come before <sys/dispatch.h>: it sets RESMGR_OCB_T to iofunc_ocb_t,
+// so handlers that take iofunc_ocb_t* match resmgr_io_funcs_t (otherwise it is void*).
 #include <sys/iofunc.h>
+#include <sys/dispatch.h>
 #include <sys/neutrino.h>
 #include <sys/stat.h>
 
