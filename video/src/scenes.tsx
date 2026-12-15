@@ -49,7 +49,7 @@ export const Architecture: React.FC<{ lead: number }> = ({ lead }) => {
     <AbsoluteFill>
       <div style={{ position: "absolute", left: 120, top: 170, width: 430 }}>
         <Label color={C.red}>No one on board to press reset</Label>
-        <Rise text="One flight computer. Separate processes." at={sec(lead + 2.4)} size={62} style={{ marginTop: 18 }} lh={1.02} />
+        <Rise text="One flight computer. Separate processes." at={sec(lead + 0.3)} size={62} style={{ marginTop: 18 }} lh={1.02} />
         <div style={{ marginTop: 40, fontFamily: SANS, fontSize: 27, lineHeight: 1.35, color: C.mid, opacity: useIn(w(/planner/), 20) }}>
           The planner proposes. <b style={{ color: C.ink }}>Shield</b> checks every proposal, and commands on its own if the planner is late.
         </div>

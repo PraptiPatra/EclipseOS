@@ -116,8 +116,8 @@ export const Open: React.FC<{ lead: number }> = ({ lead }) => {
   const bigIn = useIn(4, 24);
   return (
     <AbsoluteFill>
-      <Globe cx={1120} cy={575} r={265} at={6} failAt={failAt} />
-      <CmdLog x={1490} y={180} at={w(/command/) - 30} failAt={failAt} />
+      <Globe cx={1050} cy={575} r={265} at={6} failAt={failAt} />
+      <CmdLog x={1530} y={180} at={w(/command/) - 30} failAt={failAt} />
       <div style={{ position: "absolute", left: 120, top: 170, opacity: bigIn }}>
         <Label color={C.red}>Control deadline · every step</Label>
         <div style={{ fontFamily: SANS, fontWeight: 800, fontSize: 250, letterSpacing: "-0.06em", lineHeight: 0.9, color: C.ink, marginTop: 14 }}>
