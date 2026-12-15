@@ -327,8 +327,8 @@ export const Solar: React.FC<{ lead: number }> = ({ lead }) => {
       ) : (
         <Sequence from={cut} layout="none">
           <Panel x={120} y={190} w={1270} h={714} at={0} fig="FIG. 07" title="Shield off · same fault" accent={C.red}>
-            <Footage src="cap/solar_u.mp4" startFrom={sec(8.5)} w={1270} h={714} cams={[[0, 1.2, 800, 400], [sec(2.5), 1.6, 330, 790]]}>
-              <Bracket at={sec(2.6)} x={14} y={735} w={316} h={150} label="BATTERY RESERVE GONE" />
+            <Footage src="cap/solar_u.mp4" startFrom={sec(8.5)} w={1270} h={714} cams={[[0, 1.2, 800, 400], [sec(2.5), 1.75, 1330, 560]]}>
+              <Bracket at={sec(2.6)} x={1262} y={472} w={312} h={150} label="DRAINED (MODELLED)" />
             </Footage>
           </Panel>
         </Sequence>
