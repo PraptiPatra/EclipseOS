@@ -17,7 +17,7 @@ They talk through QNX native message passing (`MsgSend` / `MsgReceive` / `MsgRep
 pulses).
 
 > Status: QNX Global Hackathon 2026 entry. The flight software builds for QNX 8.0, **all
-> five flight test suites pass on a real QNX 8.0 target** (QEMU), and the deadline benchmark
+> six flight test suites pass on a real QNX 8.0 target** (QEMU), and the deadline benchmark
 > has been measured on both Linux and QNX ([`docs/TIMING.md`](docs/TIMING.md)).
 
 ## Build and run on QNX (at a glance)
