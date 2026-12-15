@@ -1,44 +1,15 @@
 import React from "react";
 import { AbsoluteFill, Audio, interpolate, Sequence, staticFile, useCurrentFrame } from "remotion";
 import { C, FPS, MONO, SANS } from "./theme";
-import { Callout, clamp, ease, Footage, Label, Panel, Rise, Rule, useIn } from "./ui";
-import { wordAt } from "./vo";
+import { Bracket, clamp, CountUp, ease, Footage, Label, Panel, Rise, Rule, useIn } from "./ui";
+import { Schedule } from "./motion";
+import { VO, wordAt } from "./vo";
+const VOD = (k: string) => VO[k].duration;
 import timing from "./timing.json";
 
 const sec = (s: number) => Math.round(s * FPS);
 
-// ───────────────────────────────────────────────────────── 1 · COLD OPEN
-export const Open: React.FC<{ lead: number }> = ({ lead }) => {
-  const f = useCurrentFrame();
-  const t = f / FPS - lead;
-  // a deadline counter that runs 0 → 150 ms and resets: the heartbeat of the film
-  const cycle = ((f % 9) / 9) * 150; // 9 frames ≈ 300 ms at 30 fps (slowed so it reads)
-  const bigIn = useIn(sec(lead) - 6, 20);
-  const heroAt = sec(lead + 5.6);
-  return (
-    <AbsoluteFill>
-      <div style={{ position: "absolute", left: 120, top: 210, opacity: bigIn }}>
-        <Label color={C.red}>Control deadline · every step</Label>
-        <div style={{ fontFamily: SANS, fontWeight: 800, fontSize: 330, letterSpacing: "-0.06em", lineHeight: 0.9, color: C.ink, marginTop: 18, fontVariantNumeric: "tabular-nums" }}>
-          {t < 3.2 ? String(Math.round(cycle)).padStart(3, "0") : "150"}
-          <span style={{ fontSize: 110, letterSpacing: "-0.02em", marginLeft: 16 }}>ms</span>
-        </div>
-        <div style={{ width: 760, height: 10, background: C.grid, marginTop: 28, position: "relative" }}>
-          <div style={{ position: "absolute", inset: 0, width: `${t < 3.2 ? (cycle / 150) * 100 : 100}%`, background: t < 3.2 ? C.ink : C.red }} />
-        </div>
-        <div style={{ marginTop: 46, width: 760 }}>
-          <Rise text="Not most of the time." at={sec(lead + 5.2)} size={58} weight={600} />
-          <Rise text="Every time." at={sec(lead + 6.6)} size={58} weight={600} color={C.red} />
-        </div>
-      </div>
-      <Sequence from={heroAt - 30} layout="none">
-        <Panel x={1010} y={190} w={790} h={700} at={0} fig="FIG. 01" title="Eclipse-1 · low Earth orbit">
-          <Footage src="cap/hero.mp4" durFrames={sec(8)} zoom={[1.15, 1.3]} focus={[0.5, 0.5]} />
-        </Panel>
-      </Sequence>
-    </AbsoluteFill>
-  );
-};
+export { Open } from "./motion";
 
 // ───────────────────────────────────────────────────────── 2 · ARCHITECTURE
 const Box: React.FC<{ x: number; y: number; w: number; name: string; sub: string; at: number; hot?: number; hotColor?: string }> = ({ x, y, w, name, sub, at, hot = -1, hotColor = C.red }) => {
@@ -62,8 +33,12 @@ export const Architecture: React.FC<{ lead: number }> = ({ lead }) => {
   const cx = 1095, cy = 560;
   // message dots: planner → kernel → shield → kernel → core, looping once the boxes are up
   const loopStart = w(/checks/);
-  const lp = f > loopStart ? ((f - loopStart) % 45) / 45 : -1;
-  const path: [number, number][] = [[800, 560], [cx, cy], [cx, 300], [cx, cy], [cx, 820]];
+  const lateAt = w(/late/) - 4;
+  const late = f >= lateAt;
+  const lp = f > loopStart ? ((f - (late ? lateAt : loopStart)) % 45) / 45 : -1;
+  // normal: planner → kernel → Shield → kernel → gateway. Late: Shield sends its own safe command.
+  const path: [number, number][] = late ? [[cx, 300], [cx, cy], [cx, cy], [1245, 560], [1245, 560]] : [[945, 560], [cx, cy], [cx, 300], [cx, cy], [1245, 560]];
+  const msgLabel = late ? "Shield → gateway: SAFE command, on time" : ["planner MsgSend → proposal", "procnto passes the message", "Shield MsgReceive → checks it", "Shield → gateway: COMMAND"][Math.min(3, Math.floor(Math.max(0, lp) * 4))];
   const seg = lp < 0 ? null : (() => {
     const i = Math.min(3, Math.floor(lp * 4)), u = lp * 4 - i;
     const [a, b] = [path[i], path[i + 1]];
@@ -83,16 +58,25 @@ export const Architecture: React.FC<{ lead: number }> = ({ lead }) => {
           const p = interpolate(f, [w(/processes/) + i * 4, w(/processes/) + 20 + i * 4], [0, 1], clamp);
           return <line key={i} x1={cx} y1={cy} x2={cx + (x - cx) * p} y2={cy + (y - cy) * p} stroke={C.ink} strokeWidth={1.5} strokeDasharray="6 6" />;
         })}
-        {seg && <circle cx={seg[0]} cy={seg[1]} r={9} fill={C.red} />}
       </svg>
+      {lp >= 0 && (
+        <div style={{ position: "absolute", left: cx + 30, top: cy + 140, background: late ? C.red : C.ink, color: C.paper, fontFamily: MONO, fontSize: 17, padding: "6px 12px", letterSpacing: "0.04em" }}>{msgLabel}</div>
+      )}
+      {late && (
+        <div style={{ position: "absolute", left: 600, top: 452, background: C.red, color: C.paper, fontFamily: MONO, fontSize: 17, fontWeight: 700, padding: "5px 10px", letterSpacing: "0.1em", opacity: interpolate(f, [lateAt, lateAt + 6], [0, 1], clamp) }}>✕ PLANNER LATE</div>
+      )}
       <div style={{ position: "absolute", left: cx - 110, top: cy - 110, width: 220, height: 220, borderRadius: "50%", background: C.ink, color: C.paper, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", transform: `scale(${kIn})` }}>
         <div style={{ fontFamily: MONO, fontSize: 26, fontWeight: 700 }}>procnto</div>
         <div style={{ fontFamily: MONO, fontSize: 15, marginTop: 6, letterSpacing: "0.1em" }}>QNX MICROKERNEL</div>
       </div>
       <Box x={cx - 175} y={190} w={350} name="eclipse_shield" sub="SAFETY · PRIO 50 · FIFO" at={w(/processes/) + 6} hot={w(/Shield/)} />
-      <Box x={600} y={500} w={340} name="eclipse_core" sub="PLANNER · SCHED_SPORADIC" at={w(/processes/) + 10} hot={w(/planner/)} hotColor={C.ink} />
+      <div style={{ opacity: f >= w(/late/) - 4 ? 0.35 : 1 }}><Box x={600} y={500} w={340} name="eclipse_core" sub="PLANNER · SCHED_SPORADIC" at={w(/processes/) + 10} hot={w(/planner/)} hotColor={C.ink} /></div>
       <Box x={1250} y={500} w={330} name="eclipse_gateway" sub="LINK · /dev/eclipse · 40" at={w(/processes/) + 14} />
       <Box x={cx - 175} y={790} w={350} name="eclipse_launcher" sub="SPAWNS · RESTARTS" at={w(/processes/) + 18} />
+      <svg style={{ position: "absolute", inset: 0, pointerEvents: "none" }} width={1920} height={1080}>
+        {seg && <circle cx={seg[0]} cy={seg[1]} r={16} fill={C.red} opacity={0.18} />}
+        {seg && <circle cx={seg[0]} cy={seg[1]} r={9} fill={C.red} />}
+      </svg>
       {/* priority ladder */}
       <div style={{ position: "absolute", left: 1680, top: 190, width: 160, height: 700, opacity: useIn(w(/priority/), 20) }}>
         <Label size={14}>Priority</Label>
@@ -146,10 +130,17 @@ export const OnQnx: React.FC<{ lead: number }> = ({ lead }) => {
       </div>
       <Panel x={850} y={180} w={960} h={540} at={sec(lead + 0.6)} fig="FIG. 02" title="QNX Inside · planner hang, then crash">
         {f < w(/Crash/) - 10 ? (
-          <Footage src="cap/qnx_hang.mp4" durFrames={w(/Crash/)} zoom={[1.0, 1.06]} focus={[0.3, 0.5]} rate={0.72} />
+          <Footage src="cap/qnx_hang.mp4" w={960} h={540} rate={0.72} cams={[[0, 1, 800, 450], [w(/box/), 1.55, 430, 450], [w(/message/), 1.7, 430, 470]]}>
+            <Bracket at={w(/box/) + 8} x={330} y={213} w={202} h={74} label="SHIELD · PRIO 50" />
+            <Bracket at={w(/box/) + 20} x={40} y={562} w={202} h={72} label="PLANNER · PRIO 20" color={C.ink} />
+            <Bracket at={w(/microkernel/) - 6} x={360} y={400} w={140} h={140} label="PROCNTO" color={C.ink} />
+          </Footage>
         ) : (
           <Sequence from={w(/Crash/) - 10} layout="none">
-            <Footage src="cap/qnx_crash.mp4" durFrames={sec(7)} zoom={[1.06, 1.12]} focus={[0.3, 0.6]} />
+            <Footage src="cap/qnx_crash.mp4" w={960} h={540} cams={[[0, 1.7, 300, 520], [sec(4), 1.8, 300, 540]]}>
+              <Bracket at={10} x={40} y={562} w={202} h={100} label="PLANNER CRASHED → RESTARTED" />
+              <Bracket at={26} x={330} y={213} w={202} h={74} label="SHIELD KEEPS RUNNING" color={C.ink} />
+            </Footage>
           </Sequence>
         )}
       </Panel>
@@ -175,7 +166,7 @@ export const QnxTerminal: React.FC<{ src: string; dur: number }> = ({ src, dur }
       <Label color={C.red}>Recorded on the QNX 8.0 target</Label>
     </div>
     <Panel x={120} y={210} w={1680} h={760} at={4} fig="FIG. 02b" title="qnx/eclipse.sh showcase">
-      <Footage src={src} durFrames={dur} zoom={[1, 1.02]} />
+      <Footage src={src} w={1680} h={760} cams={[[0, 1, 800, 450], [dur, 1.04, 800, 450]]} />
     </Panel>
   </AbsoluteFill>
 );
@@ -199,19 +190,28 @@ const Readout: React.FC<{ rows: [string, string, string, number][] }> = ({ rows 
 };
 
 export const Starve: React.FC<{ lead: number }> = ({ lead }) => {
+  const f = useCurrentFrame();
   const w = (re: RegExp, n = 0) => sec(lead + wordAt("s4", re, n));
+  const swap = w(/Shield/) - 8;
   return (
     <AbsoluteFill>
-      <div style={{ position: "absolute", left: 120, top: 112 }}><Label color={C.red}>Fault 1 · CPU starvation · QNX + Shield</Label></div>
-      <Panel x={120} y={190} w={1270} h={714} at={4} fig="FIG. 03" title="Anomaly Lab · run A, protected">
-        <Footage src="cap/starve_p.mp4" durFrames={sec(16)} zoom={[1.0, 1.12]} focus={[0.5, 0.42]} />
-      </Panel>
-      <Readout rows={[
-        ["Fault", "4 threads at prio 30 saturate every core", C.ink, w(/Four/)],
-        ["Planner · prio 20", "Starved", C.mid, w(/planner/)],
-        ["Shield · prio 50", "Preempts the load", C.red, w(/preempts/)],
-        ["Command", "On time, every step", C.ink, w(/command/)],
-      ]} />
+      {f < swap ? (
+        <>
+          <div style={{ position: "absolute", left: 120, top: 112 }}><Label color={C.red}>Fault 1 · CPU starvation · QNX + Shield</Label></div>
+          <Panel x={120} y={190} w={1270} h={714} at={4} fig="FIG. 03" title="Anomaly Lab · run A, protected">
+            <Footage src="cap/starve_p.mp4" w={1270} h={714} cams={[[0, 1, 800, 450], [w(/Four/), 1.35, 800, 300], [w(/planner/), 1.75, 1095, 790]]}>
+              <Bracket at={w(/Four/) + 6} out={w(/planner/) - 4} x={532} y={70} w={536} h={36} label="4 THREADS · PRIO 30 · 100 % CPU" />
+              <Bracket at={w(/planner/) + 10} x={945} y={735} w={300} h={150} label="DECISION TIME vs 150 ms" />
+            </Footage>
+          </Panel>
+          <Readout rows={[
+            ["Fault", "4 threads at prio 30 saturate every core", C.ink, w(/Four/)],
+            ["Planner · prio 20", "Starved", C.mid, w(/planner/)],
+          ]} />
+        </>
+      ) : (
+        <Schedule at={swap} dur={sec(lead + VOD("s4")) - swap} />
+      )}
       <Sequence from={w(/Four/) - 4}><Audio src={staticFile("sfx/alarm.mp3")} volume={0.25} /></Sequence>
     </AbsoluteFill>
   );
@@ -221,7 +221,10 @@ export const StarveUnprotected: React.FC<{ lead: number }> = () => (
   <AbsoluteFill>
     <div style={{ position: "absolute", left: 120, top: 112 }}><Label color={C.red}>Fault 1 · same load · no real-time guarantees</Label></div>
     <Panel x={120} y={190} w={1270} h={714} at={0} fig="FIG. 04" title="Anomaly Lab · run B, unprotected" accent={C.red}>
-      <Footage src="cap/starve_u.mp4" startFrom={sec(1.5)} durFrames={sec(8)} zoom={[1.08, 1.16]} focus={[0.5, 0.42]} />
+      <Footage src="cap/starve_u.mp4" startFrom={sec(1.5)} w={1270} h={714} cams={[[0, 1.3, 800, 320], [60, 1.75, 1095, 790]]}>
+        <Bracket at={6} out={50} x={532} y={70} w={536} h={36} label="SAME LOAD · NO GUARANTEES" />
+        <Bracket at={66} x={945} y={735} w={300} h={150} label="DEADLINE MISSED" />
+      </Footage>
     </Panel>
     <Readout rows={[["Fallback", "Waits behind the load", C.ink, 10], ["Result", "Deadlines missed", C.red, 50]]} />
   </AbsoluteFill>
@@ -316,12 +319,17 @@ export const Solar: React.FC<{ lead: number }> = ({ lead }) => {
       <div style={{ position: "absolute", left: 120, top: 112 }}><Label color={C.red}>Fault 2 · solar array short circuit</Label></div>
       {before ? (
         <Panel x={120} y={190} w={1270} h={714} at={4} fig="FIG. 06" title="Shield on · power rule checked every step">
-          <Footage src="cap/solar_p.mp4" durFrames={cut} zoom={[1.0, 1.1]} focus={[0.5, 0.45]} />
+          <Footage src="cap/solar_p.mp4" w={1270} h={714} cams={[[0, 1, 800, 450], [w(/Short/), 1.35, 800, 380], [w(/switches/), 1.45, 800, 250]]}>
+            <Bracket at={w(/Short/) + 6} out={w(/switches/) - 6} x={532} y={70} w={536} h={36} label="−58 % ARRAY CURRENT" />
+            <Bracket at={w(/switches/) + 4} x={532} y={70} w={536} h={36} label="SHIELD: PAYLOAD OFF · CHARGE" />
+          </Footage>
         </Panel>
       ) : (
         <Sequence from={cut} layout="none">
           <Panel x={120} y={190} w={1270} h={714} at={0} fig="FIG. 07" title="Shield off · same fault" accent={C.red}>
-            <Footage src="cap/solar_u.mp4" startFrom={sec(8.5)} durFrames={sec(6)} zoom={[1.05, 1.14]} focus={[0.5, 0.45]} />
+            <Footage src="cap/solar_u.mp4" startFrom={sec(8.5)} w={1270} h={714} cams={[[0, 1.2, 800, 400], [sec(2.5), 1.6, 330, 790]]}>
+              <Bracket at={sec(2.6)} x={14} y={735} w={316} h={150} label="BATTERY RESERVE GONE" />
+            </Footage>
           </Panel>
         </Sequence>
       )}
@@ -342,7 +350,7 @@ export const Solar: React.FC<{ lead: number }> = ({ lead }) => {
 };
 
 // ───────────────────────────────────────────────────────── 8 · RESULTS
-const Stat: React.FC<{ x: number; y: number; v: string; k: string; at: number; color?: string; size?: number }> = ({ x, y, v, k, at, color = C.ink, size = 150 }) => {
+const Stat: React.FC<{ x: number; y: number; v: React.ReactNode; k: string; at: number; color?: string; size?: number }> = ({ x, y, v, k, at, color = C.ink, size = 150 }) => {
   const p = useIn(at, 22);
   return (
     <div style={{ position: "absolute", left: x, top: y, opacity: p, transform: `translateY(${(1 - p) * 30}px)` }}>
@@ -356,13 +364,13 @@ export const Results: React.FC<{ lead: number }> = ({ lead }) => {
   return (
     <AbsoluteFill>
       <div style={{ position: "absolute", left: 120, top: 112 }}><Label color={C.red}>720 simulated missions · 6 orbits each · 20 seeds · real flight software in the loop</Label></div>
-      <Stat x={120} y={220} v="720" k="Missions flown" at={w(/720/)} />
-      <Stat x={620} y={220} v="413,280" k="One-minute control steps" at={w(/simulated/)} />
+      <Stat x={120} y={220} v={<CountUp at={w(/720/)} to={720} />} k="Missions flown" at={w(/720/)} />
+      <Stat x={620} y={220} v={<CountUp at={w(/simulated/)} to={413280} dur={40} />} k="One-minute control steps" at={w(/simulated/)} />
       <Stat x={1420} y={220} v="0" k="Steps without a command, including planner crash, hang and starvation" at={w(/without/)} color={C.red} />
       <Rule at={w(/power/)} x={120} y={560} w={1680} />
       <div style={{ position: "absolute", left: 120, top: 590 }}><Label>Solar-panel degradation · predictive vs reactive planner · paired by seed, mean [95 % CI]</Label></div>
-      <Stat x={120} y={660} v="+443" k="Science value captured [+369, +516]" at={w(/science/)} size={130} />
-      <Stat x={720} y={660} v="−208 min" k="Below the 25 % battery reserve [−246, −169]" at={w(/reserve/)} size={130} />
+      <Stat x={120} y={660} v={<>+<CountUp at={w(/science/)} to={443} /></>} k="Science value captured [+369, +516]" at={w(/science/)} size={130} />
+      <Stat x={720} y={660} v={<>−<CountUp at={w(/reserve/)} to={208} /> min</>} k="Below the 25 % battery reserve [−246, −169]" at={w(/reserve/)} size={130} />
     </AbsoluteFill>
   );
 };
@@ -371,9 +379,12 @@ export const Results: React.FC<{ lead: number }> = ({ lead }) => {
 export const End: React.FC<{ lead: number }> = ({ lead }) => {
   return (
     <AbsoluteFill>
+      <Panel x={1210} y={170} w={590} h={460} at={2} fig="FIG. 08" title="Eclipse-1">
+        <Footage src="cap/hero.mp4" rate={0.7} w={590} h={460} cams={[[0, 1.25, 800, 450], [sec(13), 1.5, 800, 430]]} />
+      </Panel>
       <div style={{ position: "absolute", left: 120, top: 250 }}>
-        <Rise text="EclipseOS" at={sec(lead) - 4} size={210} weight={800} />
-        <Rise text="A flight computer that answers on time." at={sec(lead + 1.2)} size={58} weight={600} color={C.mid} style={{ marginTop: 18 }} />
+        <Rise text="EclipseOS" at={sec(lead) - 4} size={200} weight={800} />
+        <Rise text="A flight computer that answers on time." at={sec(lead + 1.2)} size={50} weight={600} color={C.mid} style={{ marginTop: 18 }} />
       </div>
       <div style={{ position: "absolute", left: 120, top: 690, display: "flex", gap: 0, border: `1.5px solid ${C.ink}`, boxShadow: `10px 10px 0 ${C.ink}`, background: C.paper, opacity: useIn(sec(lead + 4), 20) }}>
         {[["Code", "github.com/PraptiPatra/EclipseOS"], ["Live demo", "eclipseos-five.vercel.app"], ["Runs on", "QNX SDP 8.0 · x86_64 QEMU"]].map(([k, v], i) => (

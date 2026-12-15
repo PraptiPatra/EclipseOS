@@ -70,15 +70,58 @@ export const Panel: React.FC<{
   );
 };
 
-/** Footage with a slow push-in (Ken Burns) and an optional focus rectangle (0–1 coordinates). */
-export const Footage: React.FC<{ src: string; startFrom?: number; zoom?: [number, number]; focus?: [number, number]; rate?: number; durFrames: number }> = ({ src, startFrom = 0, zoom = [1.0, 1.06], focus = [0.5, 0.5], rate = 1, durFrames }) => {
+/** A camera keyframe on the footage: at frame f, scale s, centred on footage point (x, y) in 1600×900 px. */
+export type Cam = [number, number, number, number];
+
+/**
+ * Footage shot in a 1600×900 coordinate space, scaled to cover its panel, with a keyframed camera
+ * (push-ins and pans that land on what matters). Children are overlays in the same 1600×900 space,
+ * so brackets and labels stay locked to the UI as the camera moves.
+ */
+export const Footage: React.FC<{ src: string; startFrom?: number; rate?: number; w: number; h: number; cams?: Cam[]; children?: React.ReactNode }> = ({ src, startFrom = 0, rate = 1, w, h, cams = [[0, 1, 800, 450]], children }) => {
   const f = useCurrentFrame();
-  const z = interpolate(f, [0, durFrames], zoom, { ...clamp, easing: Easing.inOut(Easing.quad) });
+  const fr = cams.map((c) => c[0]);
+  const k = (i: number) => (cams.length === 1 ? cams[0][i] : interpolate(f, fr, cams.map((c) => c[i]), { ...clamp, easing: Easing.inOut(Easing.cubic) }));
+  const base = Math.max(w / 1600, h / 900);
+  const s = base * k(1), x = k(2), y = k(3);
+  // keep the frame covered: clamp the centre so no edge shows
+  const hw = w / 2 / s, hh = h / 2 / s;
+  const cx = Math.min(1600 - hw, Math.max(hw, x)), cy = Math.min(900 - hh, Math.max(hh, y));
   return (
-    <AbsoluteFill style={{ transform: `scale(${z})`, transformOrigin: `${focus[0] * 100}% ${focus[1] * 100}%` }}>
-      <OffthreadVideo src={staticFile(src)} startFrom={startFrom} playbackRate={rate} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+    <AbsoluteFill style={{ overflow: "hidden" }}>
+      <div style={{ position: "absolute", left: 0, top: 0, width: 1600, height: 900, transformOrigin: "0 0", transform: `translate(${w / 2}px, ${h / 2}px) scale(${s}) translate(${-cx}px, ${-cy}px)` }}>
+        <OffthreadVideo src={staticFile(src)} startFrom={startFrom} playbackRate={rate} muted style={{ width: 1600, height: 900, display: "block" }} />
+        {children}
+      </div>
     </AbsoluteFill>
   );
+};
+
+/** Corner brackets that snap around a rectangle (footage px), with a label tab. */
+export const Bracket: React.FC<{ at: number; out?: number; x: number; y: number; w: number; h: number; label?: string; color?: string }> = ({ at, out, x, y, w, h, label, color = C.red }) => {
+  const f = useCurrentFrame();
+  const p = interpolate(f, [at, at + 14], [0, 1], { ...clamp, easing: ease });
+  const o = out ? interpolate(f, [out, out + 8], [1, 0], clamp) : 1;
+  if (p <= 0 || o <= 0) return null;
+  const pad = 26 * (1 - p) + 6, L = 22;
+  const X = x - pad, Y = y - pad, W = w + pad * 2, H = h + pad * 2;
+  const c = { position: "absolute" as const, width: L, height: L, borderColor: color, borderStyle: "solid" };
+  return (
+    <div style={{ position: "absolute", left: X, top: Y, width: W, height: H, opacity: p * o }}>
+      <div style={{ ...c, left: 0, top: 0, borderWidth: "4px 0 0 4px" }} />
+      <div style={{ ...c, right: 0, top: 0, borderWidth: "4px 4px 0 0" }} />
+      <div style={{ ...c, left: 0, bottom: 0, borderWidth: "0 0 4px 4px" }} />
+      <div style={{ ...c, right: 0, bottom: 0, borderWidth: "0 4px 4px 0" }} />
+      {label && <div style={{ position: "absolute", left: 0, top: -40, background: color, color: "#fff", fontFamily: MONO, fontSize: 19, fontWeight: 700, letterSpacing: "0.08em", padding: "5px 10px", whiteSpace: "nowrap", clipPath: `inset(0 ${100 - p * 100}% 0 0)` }}>{label}</div>}
+    </div>
+  );
+};
+
+/** A number that counts up to its value. */
+export const CountUp: React.FC<{ at: number; to: number; dur?: number; fmt?: (n: number) => string }> = ({ at, to, dur = 30, fmt = (n) => Math.round(n).toLocaleString("en-US") }) => {
+  const f = useCurrentFrame();
+  const v = interpolate(f, [at, at + dur], [0, to], { ...clamp, easing: Easing.out(Easing.cubic) });
+  return <>{fmt(v)}</>;
 };
 
 /** A callout: a dot on the footage, a leader line, and a label card. Coordinates in frame px. */

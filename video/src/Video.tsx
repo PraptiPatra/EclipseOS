@@ -1,5 +1,5 @@
 import React from "react";
-import { AbsoluteFill, Audio, interpolate, Sequence, staticFile, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Audio, Easing, interpolate, Sequence, staticFile, useCurrentFrame } from "remotion";
 import { C, FPS, MONO, SANS } from "./theme";
 import { clamp, Label, Paper } from "./ui";
 import { cues, VO } from "./vo";
@@ -80,6 +80,24 @@ const Chrome: React.FC<{ section: string; total: number }> = ({ section, total }
   );
 };
 
+/** Scene change: a vermillion shutter sweeps across, carrying the next section's number. */
+const Shutter: React.FC<{ at: number; label: string }> = ({ at, label }) => {
+  const f = useCurrentFrame();
+  const d = f - at;
+  if (d < -9 || d > 11) return null;
+  const inP = interpolate(d, [-9, 0], [0, 1], { ...clamp, easing: Easing.in(Easing.cubic) });
+  const outP = interpolate(d, [1, 11], [0, 1], { ...clamp, easing: Easing.out(Easing.cubic) });
+  const [num, ...rest] = label.split(" · ");
+  return (
+    <AbsoluteFill style={{ pointerEvents: "none", clipPath: `inset(0 ${(1 - inP) * 100}% 0 ${outP * 100}%)`, background: C.red }}>
+      <div style={{ position: "absolute", left: 120, bottom: 120, color: C.paper }}>
+        <div style={{ fontFamily: SANS, fontSize: 260, fontWeight: 800, letterSpacing: "-0.06em", lineHeight: 0.85 }}>{num}</div>
+        <div style={{ fontFamily: MONO, fontSize: 22, letterSpacing: "0.14em", textTransform: "uppercase", marginTop: 16 }}>{rest.join(" · ")}</div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
 export const EclipseVideo: React.FC<Props> = (props) => {
   const f = useCurrentFrame();
   const { scenes, total } = layout(props);
@@ -88,10 +106,9 @@ export const EclipseVideo: React.FC<Props> = (props) => {
     <Paper>
       <Audio src={staticFile("sfx/bed_long.mp3")} volume={(fr) => interpolate(fr, [0, 30, total - 60, total], [0, 0.16, 0.16, 0], clamp)} />
       {scenes.map(({ s, from, dur }, i) => {
-        const fadeIn = i === 0 ? 1 : interpolate(f - from, [0, 10], [0, 1], clamp);
         return (
           <Sequence key={s.id} from={from} durationInFrames={dur} name={s.id}>
-            <AbsoluteFill style={{ opacity: fadeIn }}>
+            <AbsoluteFill>
               {s.id === "term" ? <QnxTerminal src={props.qnxClip} dur={dur} /> : <s.C lead={s.lead} />}
             </AbsoluteFill>
             {s.vo && (
@@ -105,6 +122,7 @@ export const EclipseVideo: React.FC<Props> = (props) => {
         );
       })}
       <Chrome section={cur.s.section} total={total} />
+      {scenes.map(({ s, from }, i) => (i > 0 && scenes[i - 1].s.section !== s.section ? <Shutter key={s.id} at={from} label={s.section} /> : null))}
     </Paper>
   );
 };
