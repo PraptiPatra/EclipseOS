@@ -181,3 +181,45 @@ export const Package: React.FC<{ lead: number }> = ({ lead }) => {
     </AbsoluteFill>
   );
 };
+
+// ───────────────────────────────────────── ON THE QNX TARGET (recorded terminal)
+const Proof: React.FC<{ rows: [string, string, string, number][] }> = ({ rows }) => {
+  const f = useCurrentFrame();
+  return (
+    <div style={{ position: "absolute", left: 1370, top: 200, width: 430 }}>
+      {rows.map(([k, v, col, at], i) => {
+        const p = interpolate(f, [at, at + 14], [0, 1], { ...clamp, easing: ease });
+        return (
+          <div key={i} style={{ borderTop: `2px solid ${C.ink}`, padding: "14px 0 24px", opacity: p, transform: `translateX(${(1 - p) * 24}px)` }}>
+            <Label size={14}>{k}</Label>
+            <div style={{ fontFamily: SANS, fontSize: 34, fontWeight: 700, letterSpacing: "-0.02em", color: col, marginTop: 6, lineHeight: 1.08 }}>{v}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+export const QnxLive: React.FC<{ lead: number }> = ({ lead }) => {
+  const w = (re: RegExp, n = 0) => sec(lead + wordAt("q1", re, n));
+  return (
+    <AbsoluteFill>
+      <div style={{ position: "absolute", left: 120, top: 112 }}><Label color={C.red}>Recorded on the QNX 8.0 target · qnx/eclipse.sh showcase · sped up</Label></div>
+      <Panel x={120} y={200} w={1180} h={664} at={2} fig="FIG. 02b" title="QNX 8.0 · x86_64 QEMU target" accent={C.red}>
+        <Footage src="cap/qnx_target.mp4" w={1180} h={664} cams={[[0, 1.3, 615, 346], [w(/restarts/), 1.3, 615, 346], [w(/ID/) + 4, 1.3, 615, 450], [w(/every/), 1.3, 615, 554]]}>
+          <Bracket at={w(/cue-nix/)} out={w(/Kill/) - 2} x={6} y={54} w={650} h={30} label="QNX 8.0.0 · x86_64" pos="right" />
+          <Bracket at={w(/Kill/)} out={w(/restarts/) - 2} x={6} y={196} w={720} h={80} label="PLANNER · PID 1929236" pos="right" />
+          <Bracket at={w(/new/)} out={w(/flight/, 0) - 2} x={6} y={388} w={720} h={80} label="NEW PID 2097172" pos="right" />
+          <Bracket at={w(/file/)} out={w(/every/) - 2} x={6} y={484} w={1010} h={32} label="/dev/eclipse · QNX RESOURCE MANAGER" />
+          <Bracket at={w(/passes/)} x={6} y={798} w={250} h={30} label="6 / 6 SUITES PASS" pos="right" />
+        </Footage>
+      </Panel>
+      <Proof rows={[
+        ["Target", "QNX 8.0.0 · x86_64 · QEMU", C.ink, w(/cue-nix/)],
+        ["Crash test", "Planner killed, restarted with a new pid", C.red, w(/new/)],
+        ["Resource manager", "cat /dev/eclipse/status", C.ink, w(/file/)],
+        ["Flight tests on QNX", "ALL-QNX-TESTS-PASSED", C.red, w(/passes/)],
+      ]} />
+    </AbsoluteFill>
+  );
+};
