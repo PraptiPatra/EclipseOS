@@ -154,7 +154,7 @@ export class LiveLab {
     form.innerHTML = `
       <div class="lbsec"><small>1 · FAILURES ${multi ? "(combine up to 3)" : ""}</small><div class="chips">${chips}</div></div>
       ${rows || `<p class="lbhint">Select at least one failure above.</p>`}
-      <div class="lbsec"><small>2 · AI PLANNER</small><div class="seg">${PLANNERS.map(([id, label]) => `<button data-lpl="${id}" aria-pressed="${id === this.planner}" ${this.plannerOk(id) ? "" : "disabled"}>${label}</button>`).join("")}</div>
+      <div class="lbsec"><small>2 · PLANNER</small><div class="seg">${PLANNERS.map(([id, label]) => `<button data-lpl="${id}" aria-pressed="${id === this.planner}" ${this.plannerOk(id) ? "" : "disabled"}>${label}</button>`).join("")}</div>
         <p class="lbnote">${PLANNER_NOTE[this.planner]}</p></div>
       ${this.sel.some((f) => f.id === "overload") ? `<div class="lbsec"><small>PLANNER CPU BUDGET (QNX SPORADIC SERVER)</small><div class="seg"><button data-lbu="1" aria-pressed="${this.budget}">GUARANTEED</button><button data-lbu="0" aria-pressed="${!this.budget}">NONE</button></div>
         <p class="lbnote">With a budget, the planner gets 20 ms of every 100 ms even when runaway threads outrank it. The flight software restarts to apply this.</p></div>` : ""}

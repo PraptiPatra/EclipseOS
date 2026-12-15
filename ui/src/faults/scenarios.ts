@@ -90,7 +90,7 @@ const I = {
 export const SCENARIOS: Scenario[] = [
   // 1 ----------------------------------------------------------------------------------------
   {
-    id: "hang", title: "AI planner hangs", subsystem: "SOFTWARE", icon: I.loop,
+    id: "hang", title: "Planner hangs", subsystem: "SOFTWARE", icon: I.loop,
     summary: "The onboard planner gets stuck in an infinite loop and stops sending commands.",
     qnx: { feature: "Hard priorities: Shield always gets the CPU", why: "Shield runs at priority 50, the planner at 20. QNX's scheduler is strictly preemptive, so a looping planner cannot keep Shield off the CPU: Shield notices the missing command and issues a safe one before the 150 ms deadline." },
     cam: "track", slowmo: "Slowed down about 50×. Timings shown are the real ones.",
@@ -201,7 +201,7 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "overload", title: "CPU starvation", subsystem: "SOFTWARE", icon: I.cpu,
     summary: "Four runaway threads at priority 30 take every CPU core; the planner gets no time at all.",
-    qnx: { feature: "Deterministic preemption under full load", why: "This one is measured, not modelled. Same code, same laptop, 14,350 decisions per platform with the planner starved: Linux missed the 150 ms deadline 260 times (worst 160.9 ms). QNX missed it 0 times (worst 142.0 ms), because Shield at priority 50 always preempts the load." },
+    qnx: { feature: "Deterministic preemption under full load", why: "This one is measured, not modelled. Same code, same laptop, 2,870 decisions per platform with the planner starved. With the same 10 ms decision guard, Linux missed the 150 ms deadline 260 times (worst 160.9 ms) and QNX 4 times (worst 153.9 ms), because Shield at priority 50 preempts the load. QNX's trace showed why the last 4 were late, so the guard was widened to 20 ms: 0 late on QNX (worst 142.0 ms)." },
     cam: "keep", slowmo: "Each dot on the chart is one real control decision from the benchmark distribution.",
     duration: { prot: 14, unprot: 14 },
     steps: {
@@ -210,14 +210,14 @@ export const SCENARIOS: Scenario[] = [
         { at: 1.5, kind: "symptom", who: "planner", text: "Planner (priority 20) starved: no time to finish its search" },
         { at: 2.8, kind: "detect", who: "shield", text: "Shield (priority 50) preempts the load at its decision point", real: "+130 ms" },
         { at: 3.8, kind: "act", who: "shield", text: "Shield issues the command every step, on time", real: "median 131.6 ms" },
-        { at: 9, kind: "info", who: "lab", text: "Measured on QNX 8.0: 0 late out of 14,350, worst 142.0 ms", real: "docs/TIMING.md" },
+        { at: 9, kind: "info", who: "lab", text: "Measured on QNX 8.0 (20 ms guard): 0 late out of 2,870, worst 142.0 ms", real: "docs/TIMING.md" },
         { at: 12, kind: "recover", who: "operator", text: "Runaway threads killed, planner back in control" },
       ],
       unprot: [
         { at: 0, kind: "fault", who: "load", text: "4 runaway threads saturate all 4 cores (Linux, same code)" },
         { at: 1.5, kind: "symptom", who: "planner", text: "Planner starved, the fallback runs under a fair-share scheduler" },
         { at: 3.5, kind: "fail", who: "shield", text: "Fallback sometimes waits behind the load: deadline missed", real: "up to 160.9 ms" },
-        { at: 9, kind: "info", who: "lab", text: "Measured on Linux: 260 late out of 14,350, worst 160.9 ms", real: "docs/TIMING.md" },
+        { at: 9, kind: "info", who: "lab", text: "Measured on Linux (10 ms guard): 260 late out of 2,870, worst 160.9 ms; QNX at the same guard: 4", real: "docs/TIMING.md" },
         { at: 12, kind: "info", who: "operator", text: "Runaway threads killed" },
       ],
     },
@@ -241,8 +241,8 @@ export const SCENARIOS: Scenario[] = [
       };
     },
     outcome: {
-      prot: { status: "RECOVERED", headline: "Every decision on time under 100 % CPU load (measured)", metrics: [["Late decisions (QNX)", "0 / 14,350"], ["Worst case", "142.0 ms"], ["Median", "131.6 ms"], ["Source", "docs/TIMING.md, guard 20 ms"]] },
-      unprot: { status: "DEGRADED", headline: "Same code on Linux missed the deadline 260 times (measured)", metrics: [["Late decisions (Linux)", "260 / 14,350"], ["Worst case", "160.9 ms"], ["p99.9", "154.4 ms"], ["Source", "docs/TIMING.md"]] },
+      prot: { status: "RECOVERED", headline: "Every decision on time under 100 % CPU load (measured)", metrics: [["Late decisions (QNX, 20 ms guard)", "0 / 2,870"], ["Worst case", "142.0 ms"], ["Median", "131.6 ms"], ["Source", "docs/TIMING.md, guard 20 ms"]] },
+      unprot: { status: "DEGRADED", headline: "Same code on Linux missed the deadline 260 times (measured)", metrics: [["Late decisions (Linux, 10 ms guard)", "260 / 2,870"], ["Worst case", "160.9 ms"], ["p99.9", "154.4 ms"], ["Source", "docs/TIMING.md"]] },
     },
   },
   // 4 ----------------------------------------------------------------------------------------

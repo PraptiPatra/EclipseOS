@@ -71,4 +71,4 @@ export class FaultEngine {
   }
 }
 
-export const isMeasured = (s: Step) => /131|142|160\.9|TIMING|14,350/.test(`${s.real ?? ""} ${s.text}`);
+export const isMeasured = (s: Step) => /131|142|160\.9|TIMING|2,870/.test(`${s.real ?? ""} ${s.text}`);

@@ -21,6 +21,8 @@
 #   qnx/eclipse.sh vm-stop           shut the target down
 #   qnx/eclipse.sh live              Custom Run: fly the demo's missions on the target, live (port 8765)
 #   qnx/eclipse.sh live-record       record the Custom Run grid on the target for the hosted demo
+#   qnx/eclipse.sh evidence          save proof of the QNX run to results/qnx/ (info, tests, pidin, restart, devfs)
+#   qnx/eclipse.sh showcase          a paced, readable terminal tour of EclipseOS on QNX, for screen recording
 #
 # Environment: QNX_SDP (default ~/qnx800), ECLIPSE_VM_DIR (default ~/eclipse-qnx-vm),
 #              ECLIPSE_ARCH (x86_64 | aarch64le, default x86_64), ECLIPSE_TARGET_IP (skip lookup).
@@ -351,6 +353,61 @@ cmd_live_record() {
 
 cmd_vm_stop() { sdp_env; (cd "$VM_DIR" && mkqnximage --stop); rm -f "$VM_DIR/target_ip"; say "target stopped"; }
 
+# A crashed planner is restarted while Shield keeps running: shown with pidin before and after.
+planner_restart() {
+  cmd_start
+  say "pidin before: the flight stack, its priorities and scheduling policies"
+  on_target "pidin -p eclipse_launcher -p eclipse_gateway -p eclipse_shield -p eclipse_core -F '%a %b %N %p %J %B' 2>/dev/null || true"
+  say "slay -s KILL eclipse_core   (crash the planner process)"
+  on_target "slay -s KILL eclipse_core" || true
+  sleep 3
+  say "pidin after: eclipse_core has a new process id, eclipse_shield never stopped"
+  on_target "pidin -p eclipse_launcher -p eclipse_gateway -p eclipse_shield -p eclipse_core -F '%a %b %N %p %J %B' 2>/dev/null || true"
+  say "launcher log"
+  on_target "tail -n 8 /tmp/eclipse_stack.log" || true
+  cmd_stop >/dev/null
+}
+
+cmd_evidence() {
+  # Everything a reviewer needs to see that EclipseOS really ran on QNX 8.0, saved in the repo.
+  local out="$REPO/results/qnx"; mkdir -p "$out"
+  vm_running || boot_vm
+  say "saving QNX evidence to $out"
+  { date -u; echo; cmd_info; } 2>&1 | tee "$out/target_info.txt"
+  cmd_build 2>&1 | tail -n 5
+  cmd_deploy
+  cmd_test 2>&1 | tee "$out/flight_tests.log"
+  planner_restart 2>&1 | tee "$out/planner_restart.txt"
+  cmd_devfs 2>&1 | tee "$out/dev_eclipse.txt"
+  cmd_codelab 2>&1 | tee "$out/codelab_counter.txt"
+  if [[ -f "$REPO/results/traces/eclipse_trace.txt" ]]; then
+    "$PY" "$REPO/qnx/trace_summary.py" "$REPO/results/traces/eclipse_trace.txt" > "$out/kernel_trace_summary.txt" 2>&1 || true
+  fi
+  sed 's/\x1b\[[0-9;]*m//g' -i "$out"/*.txt "$out"/*.log
+  say "done: commit results/qnx/ so reviewers can read it"
+}
+
+cmd_showcase() {
+  # Paced for a screen recording: big headings, pauses long enough to read.
+  local pause="${SHOWCASE_PAUSE:-2.5}"
+  step() { printf '\n\033[1;33m### %s\033[0m\n' "$*"; sleep 1; }
+  clear || true
+  vm_running || boot_vm
+  step "This is a QNX 8.0 target (QEMU), not Linux"
+  on_target 'uname -a; echo "CPUs: $(pidin info | grep -c "^CPU")"'; sleep "$pause"
+  step "EclipseOS flight software: separate processes, Shield at priority 50, planner under SCHED_SPORADIC"
+  cmd_start 2>&1 | grep -v '^\[' ; sleep "$pause"
+  step "Crash the planner: slay -s KILL eclipse_core"
+  on_target "slay -s KILL eclipse_core" || true; sleep 3
+  step "Shield kept running; the launcher restarted the planner (new pid)"
+  on_target "pidin -p eclipse_launcher -p eclipse_shield -p eclipse_core -F '%a %b %N %p %J %B' 2>/dev/null || true"; sleep "$pause"
+  step "The flight computer is a file: cat /dev/eclipse/status (a QNX resource manager)"
+  on_target "cat /dev/eclipse/status" || true; sleep "$pause"
+  cmd_stop >/dev/null
+  step "All flight test suites on the QNX target"
+  cmd_test 2>&1 | grep -E '^--- |FAILED|ALL-QNX-TESTS-PASSED'
+}
+
 case "${1:-}" in
   build) cmd_build ;;
   vm) cmd_vm ;;
@@ -370,9 +427,11 @@ case "${1:-}" in
   live) shift; cmd_live "$@" ;;
   live-record) shift; cmd_live_record "$@" ;;
   devfs) cmd_devfs ;;
+  evidence) cmd_evidence ;;
+  showcase) cmd_showcase ;;
   codelab) cmd_codelab ;;
   demo) cmd_codelab; cmd_devfs ;;
   all) cmd_build; cmd_vm; cmd_deploy; cmd_test; cmd_info ;;
   check) cmd_build; vm_running || boot_vm; cmd_deploy; cmd_test; cmd_info ;;
-  *) sed -n '2,25p' "$0"; exit 1 ;;
+  *) sed -n '2,27p' "$0"; exit 1 ;;
 esac

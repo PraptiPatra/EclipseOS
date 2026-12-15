@@ -20,6 +20,30 @@ pulses).
 > five flight test suites pass on a real QNX 8.0 target** (QEMU), and the deadline benchmark
 > has been measured on both Linux and QNX ([`docs/TIMING.md`](docs/TIMING.md)).
 
+## Build and run on QNX (at a glance)
+
+| | |
+|---|---|
+| QNX version | QNX SDP 8.0 (QNX Everywhere, non-commercial licence) |
+| Target | x86_64 QNX 8.0 in QEMU (`mkqnximage`), 2 CPUs; aarch64le toolchain file included for Raspberry Pi 5 |
+| Toolchain | `qcc` via CMake, [`flight/cmake/qnx-x86_64.cmake`](flight/cmake/qnx-x86_64.cmake) |
+| Host | Windows 11 + WSL2 Ubuntu 24.04 (any Linux host works) |
+| One command | `qnx/eclipse.sh check`: build, boot, deploy, run all flight tests on the target |
+| Proof of run | `qnx/eclipse.sh evidence` saves target info, test logs, `pidin` and the planner-restart demo to [`results/qnx/`](results/qnx/) |
+
+Full guide: [`qnx/README.md`](qnx/README.md).
+
+### Where QNX is used (for reviewers)
+
+| QNX feature | Where |
+|---|---|
+| Native message passing: `name_attach`, `MsgReceive`, `MsgReply`, `MsgSend`, `MsgSendPulse`, `TimerTimeout` | [`flight/src/ipc_qnx.cpp`](flight/src/ipc_qnx.cpp) |
+| Sporadic-server scheduling for the planner (`SCHED_SPORADIC`), FIFO priority 50 for Shield | [`flight/src/rt.cpp`](flight/src/rt.cpp) |
+| Resource manager: the flight computer as files under `/dev/eclipse` (`resmgr_attach`, `iofunc_*`) | [`flight/src/devfs_qnx.cpp`](flight/src/devfs_qnx.cpp) |
+| Process isolation and restart: a crashed or hung planner is restarted while Shield keeps flying | [`flight/src/apps/eclipse_launcher.cpp`](flight/src/apps/eclipse_launcher.cpp) |
+| Kernel event tracing (`tracelogger`, `traceprinter`), io-sock priority tuning (`slay -P`) | [`qnx/eclipse.sh`](qnx/eclipse.sh), [`qnx/trace_summary.py`](qnx/trace_summary.py) |
+| Codelab: build a QNX resource manager | [`codelab/`](codelab/README.md) |
+
 ## Results at a glance
 
 **Every step gets a command.** Across 720 simulated missions (413,280 one-minute control
