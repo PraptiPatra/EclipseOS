@@ -12,7 +12,7 @@ const NODES: Node[] = [
   { id: "iosock", label: "io-sock", prio: "41 RR", x: 515, y: 120 },
   { id: "gateway", label: "eclipse_gateway", prio: "40 FIFO", x: 515, y: 310 },
   { id: "core", label: "eclipse_core", prio: "35 FIFO", x: 300, y: 378 },
-  { id: "planner", label: "planner (AI)", prio: "20 RR", x: 85, y: 310 },
+  { id: "planner", label: "planner", prio: "20 RR", x: 85, y: 310 },
   { id: "imager", label: "imager driver", prio: "21 RR", x: 85, y: 120 },
 ];
 // message routes (all IPC goes through the kernel: client -> kernel -> server)
@@ -29,7 +29,7 @@ export function qnxHtml(): string {
     ["Memory protection", "Every process has its own address space. A crash ends that process only; the kernel and the rest keep running.", "crash", "Planner crashes"],
     ["User-space drivers", "Drivers are ordinary processes behind resource managers (like our /dev/eclipse). A driver bug means a restart, not a kernel panic.", "driver", "Camera driver crashes"],
     ["Message passing, priority inheritance", "Send/Receive/Reply through the kernel; a server inherits its client's priority, which rules out the Mars Pathfinder inversion.", "inversion", "Priority inversion"],
-    ["Watchdog and restart", "The kernel reports a process's death at once; Shield's heartbeat check catches hangs and the launcher restarts the planner.", "hang", "AI planner hangs"],
+    ["Watchdog and restart", "The kernel reports a process's death at once; Shield's heartbeat check catches hangs and the launcher restarts the planner.", "hang", "Planner hangs"],
   ];
   return `
   <section class="qnxview" data-only="qnx">
@@ -43,12 +43,13 @@ export function qnxHtml(): string {
     <div class="qv-right">
       <div class="panel">
         <h2>MEASURED: SAME CODE, SAME LAPTOP <span class="src">docs/TIMING.md</span></h2>
-        <p class="qv-sub">Planner starved by 4 runaway threads, 5 seeds × 2,870 decisions per platform. Deadline 150 ms.</p>
+        <p class="qv-sub">Planner starved by 4 runaway threads, 2,870 decisions per run (5 seeds). Deadline 150 ms. Same 10 ms guard on both; the 20 ms guard was sized from the QNX measurement.</p>
         <div class="bench">
           <div class="b-row"><span>Late decisions</span>
             <div class="b-bars">
               <div class="b-bar"><i class="lnx" style="width:100%"></i><em>Linux 260</em></div>
-              <div class="b-bar"><i class="qnx" style="width:0.6%"></i><em>QNX 0</em></div>
+              <div class="b-bar"><i class="qnx" style="width:${(4 / 260) * 100}%"></i><em>QNX 4 (same 10 ms guard)</em></div>
+              <div class="b-bar"><i class="qnx" style="width:0.6%"></i><em>QNX 0 (20 ms guard)</em></div>
             </div></div>
           <div class="b-row"><span>Worst case</span>
             <div class="b-bars">

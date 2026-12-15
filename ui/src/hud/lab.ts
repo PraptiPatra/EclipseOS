@@ -96,7 +96,7 @@ export class LabView {
       state.className = "src";
       return;
     }
-    state.textContent = e.settled ? "COMPLETE · BACK TO NOMINAL" : e.done ? "COMPLETE" : e.protectedMode ? "QNX + SHIELD · LIVE" : "UNPROTECTED · LIVE";
+    state.textContent = e.settled ? "COMPLETE · BACK TO NOMINAL" : e.done ? "COMPLETE" : e.protectedMode ? "QNX + SHIELD · SCENARIO" : "UNPROTECTED · SCENARIO";
     state.className = `src ${e.settled ? "good" : e.done ? "" : e.protectedMode ? "live" : "bad"}`;
     const o = e.outcome!;
     const cls = o.status === "RECOVERED" ? "good" : o.status === "MISSION LOSS" ? "bad" : "warn";
