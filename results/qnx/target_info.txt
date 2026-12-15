@@ -1,0 +1,11 @@
+Tue Dec 15 11:42:21 UTC 2026
+
+QNX eclipse 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+CPUs: 1
+CPU:X86_64 Release:8.0.0  FreeMem:858MB/1023MB BootTime:Dec 15 11:34:23 UTC 2026
+Processes: 22, Threads: 116
+Processor1: 721582 Intel 686 F6M189S1 3369MHz FPU 
+Processor2: 721582 Intel 686 F6M189S1 3369MHz FPU 
+
+wire sizes:
+{"FrameHeader": 12, "Hello": 40, "TaskSpec": 56, "Window": 16, "ContextMsg": 5364, "MeasMsg": 112, "ConfigMsg": 104, "FaultMsg": 24, "PlanSummary": 760, "CmdMsg": 836, "LatencySummary": 48, "RuntimeMsg": 236, "EventMsg": 128}
