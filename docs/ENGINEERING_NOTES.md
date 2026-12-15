@@ -249,7 +249,7 @@ with the new guard (the 10 ms runs are kept in the report, labelled):
 | CPU overload | 104.7 ms / 0 | 100.2 ms / 0 |
 | CPU overload, planner without CPU budget | 153.9 ms / 4 | 142.0 ms / **0** |
 
-All five flight test suites still pass on QNX; the silent-planner fallback now comes at about
+All six flight test suites still pass on QNX; the silent-planner fallback now comes at about
 131 ms.
 
 **What it means.** The scheduling claim held in both runs: no thread below Shield delayed it.
