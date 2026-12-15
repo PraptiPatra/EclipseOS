@@ -29,5 +29,22 @@
       "source": "/codelab",
       "destination": "/codelab/index.html"
     }
+  ],
+  "redirects": [
+    {
+      "source": "/codelabs",
+      "destination": "/codelab/",
+      "permanent": false
+    },
+    {
+      "source": "/codelabs/(.*)",
+      "destination": "/codelab/",
+      "permanent": false
+    },
+    {
+      "source": "/tutorial",
+      "destination": "/codelab/",
+      "permanent": false
+    }
   ]
 }
