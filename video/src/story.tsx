@@ -2,7 +2,7 @@
 import React from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
 import { C, FPS, MONO, SANS } from "./theme";
-import { clamp, ease, Footage, Label, Panel, Rise, useIn } from "./ui";
+import { Bracket, clamp, ease, Footage, Label, Panel, Rise, useIn } from "./ui";
 import { wordAt } from "./vo";
 
 const sec = (s: number) => Math.round(s * FPS);
@@ -90,7 +90,13 @@ export const Mission: React.FC<{ lead: number }> = ({ lead }) => {
         </div>
       </div>
       <Panel x={800} y={170} w={1000} h={562} at={sec(lead) + 4} fig="FIG. 01" title="Live mission control · eclipseos-five.vercel.app">
-        <Footage src="cap/flight.mp4" w={1000} h={562} cams={[[0, 1, 800, 450], [sec(lead + 16), 1.12, 800, 430]]} />
+        <Footage src="cap/flight.mp4" w={1000} h={562} cams={[[0, 1, 800, 450], [sec(lead + 16), 1.04, 800, 450]]}>
+          <Bracket at={w(/kilometres/)} out={w(/images/) - 4} x={10} y={76} w={296} h={200} label="500 KM · 94.5 MIN ORBIT" />
+          <Bracket at={w(/images/)} out={w(/stores/) - 4} x={1252} y={76} w={330} h={266} label="PAYLOAD CAMERA" />
+          <Bracket at={w(/stores/)} out={w(/sends/) - 4} x={1252} y={576} w={330} h={124} label="SCENES STORED" />
+          <Bracket at={w(/sends/)} out={w(/shadow/) - 4} x={1252} y={360} w={330} h={196} label="DOWNLINK AT NEXT PASS" />
+          <Bracket at={w(/shadow/)} x={360} y={746} w={880} h={80} label="SUNLIGHT · ECLIPSE · PASSES" />
+        </Footage>
       </Panel>
       <OrbitStrip x={800} y={772} w={1000} t={{ in: w(/Each/) - 6, images: w(/images/), sends: w(/sends/), shadow: w(/shadow/), end: sec(lead + 16.5) }} />
     </AbsoluteFill>
